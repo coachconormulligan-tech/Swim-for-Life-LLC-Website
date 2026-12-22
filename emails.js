@@ -155,7 +155,7 @@ var LessonEmails = (function () {
                 const { slots, who, parent } = info, one = slots.length === 1;
                 return {
                     look: 'booked',
-                    subject: one ? `${who}'s lesson has been booked for ${shortDay(slots[0])} at ${slots[0].time}` : `${who}'s ${count(slots.length)} have been booked, starting ${shortDay(slots[0])}`,
+                    subject: `New booking: ${who}, ${one ? `${shortDay(slots[0])} at ${slots[0].time}` : `${count(slots.length)} from ${shortDay(slots[0])}`}`,
                     heading: `${who}'s ${one ? 'lesson has' : 'lessons have'} been booked`,
                     message: one ? `${parent} scheduled a lesson for ${who} on ${when(slots[0])}.` : `${parent} scheduled ${count(slots.length)} for ${who}, starting ${when(slots[0])}.`,
                     sections: [box(one ? 'New lesson' : 'New lessons', list(slots)), contactRows(info), lessonRows('Lesson details', info, slots.length)]
@@ -163,14 +163,14 @@ var LessonEmails = (function () {
             },
             rescheduled: (info) => ({
                 look: 'moved',
-                subject: `${info.who}'s ${shortDay(info.from)} lesson has been moved ${info.from.dateKey === info.to.dateKey ? `from ${info.from.time} to ${info.to.time}` : `to ${shortDay(info.to)} at ${info.to.time}`}`,
+                subject: `Moved: ${info.who}, ${info.from.dateKey === info.to.dateKey ? `${shortDay(info.from)}, ${info.from.time} to ${info.to.time}` : `${shortDay(info.from)} to ${shortDay(info.to)}`}`,
                 heading: `${info.who}'s lesson has been moved`,
                 message: `${info.parent} rescheduled ${info.who}'s lesson on ${when(info.from)}. It has been moved to ${when(info.to)}.`,
                 sections: [rows('What changed', ...moveRows(info)), contactRows(info)]
             }),
             cancelled: (info) => ({
                 look: 'cancelled',
-                subject: `${info.who}'s lesson on ${shortDay(info.slots[0])} at ${info.slots[0].time} has been cancelled`,
+                subject: `Cancelled: ${info.who}, ${shortDay(info.slots[0])} at ${info.slots[0].time}`,
                 heading: `${info.who}'s lesson has been cancelled`,
                 message: `${info.parent} cancelled ${info.who}'s lesson on ${when(info.slots[0])}. That time is open for booking again.`,
                 sections: [cancelledRows(info), contactRows(info)]

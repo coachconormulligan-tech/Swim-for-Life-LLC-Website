@@ -15,13 +15,15 @@
         const [preselectedType, setPreselectedType] = useState(null);
         const [preselectedPool, setPreselectedPool] = useState(null);
         const [autoBookWeekly, setAutoBookWeekly] = useState(false);
-        const [bookedLessons, setBookedLessons] = useState({});
-        const [cancelledLessons, setCancelledLessons] = useState(new Set());
+        // What is saved, and the admin's changes that aren't yet (see "The admin's changes").
+        // Everything on screen uses the two together.
+        const [savedSchedule, setSavedSchedule] = useState({ booked: {}, cancelled: new Set() });
+        const [draft, setDraft] = useState(new Map());
+        const { booked: bookedLessons, cancelled: cancelledLessons } = React.useMemo(() => SwimBookings.applyDraft(savedSchedule, draft), [savedSchedule, draft]);
         // 'loading', 'ready' or 'error'. Nothing can be booked or changed until it's 'ready'.
         const [scheduleState, setScheduleState] = useState('loading');
         // False until existing bookings have been moved to private storage (see bookings.js).
         const [bookingOpen, setBookingOpen] = useState(null);
-        const lastSavedSchedule = React.useRef({ booked: {}, cancelled: new Set() });
         // This family's own lessons, on a device that booked them or opened their private link.
         const [familyIds, setFamilyIds] = useState(() => SwimBookings.rememberedFamilies());
         const [familyDocs, setFamilyDocs] = useState({});
@@ -63,7 +65,6 @@
         // Pools and per-pool settings
         const [pools, setPools] = useState([]);
         const [poolSettings, setPoolSettings] = useState({});
-        const [poolSaveError, setPoolSaveError] = useState(null);
         // Lesson editing state
         const [editingLesson, setEditingLesson] = useState(null);
         const [editLessonData, setEditLessonData] = useState({});
@@ -112,6 +113,51 @@
             return year === today.getFullYear() && month === today.getMonth() && day === today.getDate();
         };
 
+        // ---- The admin's changes ----
+        // Nothing done in the dashboard is saved until Done is clicked. Changes to lessons wait in
+        // `draft` (see bookings.js). Everything else is a whole document in swimLessons, which
+        // waits in `heldSettings` as { [name]: { data, base } }, `base` being what it replaces.
+        const savedSettings = React.useRef({});
+        const heldSettings = React.useRef({});
+        const [settingsHeld, setSettingsHeld] = useState(false);
+        const showSetting = (name, doc) => ({
+            settings: (s) => {
+                setBlockedDates(new Set(s.blockedDates || []));
+                // Ensure weekday indices are numbers, not strings
+                setBlockedWeekdays(new Set((s.blockedWeekdays || []).map(Number)));
+                setDateWindowStart(s.dateWindowStart || '');
+                setDateWindowEnd(s.dateWindowEnd || '');
+                setWeekdayTimeSettings(s.weekdayTimeSettings || {});
+                setDateTimeSettings(s.dateTimeSettings || {});
+            },
+            pools: (d) => setPools(d.data || []),
+            poolSettings: (d) => setPoolSettings(d.data || {}),
+            paid: (d) => setPaidLessons(new Set(d.data || [])),
+            studentNotes: (d) => setStudentNotes(d.data || {}),
+            students: (d) => setManualStudents(d.data || [])
+        })[name](doc || {});
+        const watchSetting = (name) => db.collection('swimLessons').doc(name).onSnapshot(doc => {
+            savedSettings.current[name] = doc.exists ? doc.data() : null;
+            if (!heldSettings.current[name]) showSetting(name, savedSettings.current[name]);
+        }, error => console.error(`Error loading ${name}:`, error));
+        // Lists whose order means nothing are sorted, so putting something back counts as no change.
+        const comparable = (name, d) => !d ? null : name === 'paid' ? [...(d.data || [])].sort()
+            : name === 'settings' ? { dateWindowStart: '', dateWindowEnd: '', weekdayTimeSettings: {}, dateTimeSettings: {}, blockedWeekdays: [], ...d, blockedDates: [...(d.blockedDates || [])].sort() } : d;
+        const holdSetting = (name, data) => {
+            const held = heldSettings.current, base = held[name] ? held[name].base : savedSettings.current[name];
+            if (SwimBookings.same(comparable(name, base), comparable(name, data))) delete held[name];
+            else held[name] = { data, base };
+            setSettingsHeld(Object.keys(held).length > 0);
+        };
+        const forgetChanges = () => {
+            const names = Object.keys(heldSettings.current);
+            heldSettings.current = {};
+            names.forEach(name => showSetting(name, savedSettings.current[name]));
+            setSettingsHeld(false);
+            setDraft(new Map());
+        };
+        const hasChanges = draft.size > 0 || settingsHeld;
+
         // Load data from Firebase on mount using REAL-TIME listeners (onSnapshot).
         // This keeps the admin dashboard and public calendar in sync automatically:
         // any time a lesson is added, edited, or cancelled — by this admin, by a
@@ -130,26 +176,9 @@
                 setBookingOpen(!!(doc.exists && doc.data().open));
             }, (error) => { onErr('bookingStatus')(error); setBookingOpen(false); });
 
-            const unsubSettings = col.doc('settings').onSnapshot(doc => {
-                if (doc.exists) {
-                    const s = doc.data();
-                    setBlockedDates(new Set(s.blockedDates || []));
-                    // Ensure weekday indices are numbers, not strings
-                    setBlockedWeekdays(new Set((s.blockedWeekdays || []).map(Number)));
-                    setDateWindowStart(s.dateWindowStart || '');
-                    setDateWindowEnd(s.dateWindowEnd || '');
-                    setWeekdayTimeSettings(s.weekdayTimeSettings || {});
-                    setDateTimeSettings(s.dateTimeSettings || {});
-                }
-            }, onErr('settings'));
-
-            const unsubPools = col.doc('pools').onSnapshot(doc => {
-                if (doc.exists) setPools(doc.data().data || []);
-            }, onErr('pools'));
-
-            const unsubPoolSettings = col.doc('poolSettings').onSnapshot(doc => {
-                if (doc.exists) setPoolSettings(doc.data().data || {});
-            }, onErr('poolSettings'));
+            const unsubSettings = watchSetting('settings');
+            const unsubPools = watchSetting('pools');
+            const unsubPoolSettings = watchSetting('poolSettings');
 
             // Don't leave visitors on a spinner if the schedule is slow to arrive.
             const spinnerTimeout = setTimeout(() => setIsLoading(false), 5000);
@@ -169,13 +198,11 @@
         useEffect(() => {
             if (!firebaseReady || !db) { setScheduleState('error'); return; }
             setScheduleState('loading');
-            setBookedLessons({});
-            setCancelledLessons(new Set());
+            setSavedSchedule({ booked: {}, cancelled: new Set() });
+            forgetChanges();
             const watch = isAdmin ? SwimBookings.watchAllLessons : SwimBookings.watchSlots;
             return watch(db, (schedule) => {
-                lastSavedSchedule.current = schedule;
-                setBookedLessons(schedule.booked);
-                setCancelledLessons(schedule.cancelled);
+                setSavedSchedule(schedule);
                 setScheduleState('ready');
                 setIsLoading(false);
             }, (error) => {
@@ -216,20 +243,9 @@
         // once the admin is signed in, so visitors' browsers never request them.
         useEffect(() => {
             if (!isAdmin || !db) return;
-            const col = db.collection('swimLessons');
-            const onErr = (label) => (error) => console.error('Error loading ' + label + ':', error);
-
-            const unsubPaid = col.doc('paid').onSnapshot(doc => {
-                setPaidLessons(new Set((doc.exists && doc.data().data) || []));
-            }, onErr('paid'));
-
-            const unsubNotes = col.doc('studentNotes').onSnapshot(doc => {
-                if (doc.exists) setStudentNotes(doc.data().data || {});
-            }, onErr('studentNotes'));
-
-            const unsubStudents = col.doc('students').onSnapshot(doc => {
-                if (doc.exists) setManualStudents(doc.data().data || []);
-            }, onErr('students'));
+            const unsubPaid = watchSetting('paid');
+            const unsubNotes = watchSetting('studentNotes');
+            const unsubStudents = watchSetting('students');
 
             return () => {
                 unsubPaid();
@@ -238,31 +254,103 @@
             };
         }, [isAdmin]);
 
-        // Save functions
-        // Save the admin's changes to lessons and cancellations. Shows them right away, puts the
-        // schedule back if the save fails. Returns the saved schedule, or null if it wasn't saved,
-        // so that callers only send emails about lessons that were really saved.
-        const saveSchedule = async (newBooked, newCancelled = cancelledLessons) => {
+        // Changes lessons or cancellations. `extra` can say whether the family should be emailed
+        // (`email`, true or false) and whether to update the student list (`student`). Returns
+        // whether the change was possible.
+        const changeSchedule = (newBooked, newCancelled = cancelledLessons, extra = {}) => {
             if (!db || !isAdmin || scheduleState !== 'ready') {
                 alert('The schedule has not finished loading, so nothing was changed. Please try again in a moment.');
-                return null;
+                return false;
             }
-            const booked = SwimBookings.withIds(newBooked);
-            setBookedLessons(booked);
-            setCancelledLessons(newCancelled);
             try {
-                await SwimBookings.saveChanges(db, { booked: bookedLessons, cancelled: cancelledLessons }, { booked, cancelled: newCancelled });
-                return { booked, cancelled: newCancelled };
+                const before = { booked: bookedLessons, cancelled: cancelledLessons };
+                setDraft(SwimBookings.addToDraft(draft, before, { booked: SwimBookings.withIds(newBooked), cancelled: newCancelled }, extra));
+                return true;
             } catch (e) {
-                console.error('Error saving schedule:', e);
-                setBookedLessons(lastSavedSchedule.current.booked);
-                setCancelledLessons(lastSavedSchedule.current.cancelled);
-                alert(e instanceof SwimBookings.SlotTakenError
-                    ? `Not saved: there is already a lesson at ${e.slots.map(s => s.time).join(', ')} that day. Please pick another time.`
-                    : 'Could not save this change. Please check your connection and try again.');
-                return null;
+                if (!(e instanceof SwimBookings.SlotTakenError)) throw e;
+                alert(`Not changed: there is already a lesson at ${e.slots.map(s => s.time).join(', ')} that day. Please pick another time.`);
+                return false;
             }
         };
+        // A family can book a time that the admin has an unsaved lesson at. Both show until it's sorted out.
+        const isDoubleBooked = (dateKey, time) => getActiveLessons(dateKey).filter(l => l.time === time).length > 1;
+        const undoLesson = (id) => {
+            const { before } = draft.get(id);
+            const now = before && !before.cancelled && (bookedLessons[before.dateKey] || []).find(l => l.time === before.time && l.id !== id && !cancelledLessons.has(`${before.dateKey}-${l.time}`));
+            if (now) { alert(`This can't be undone yet, because you have put ${now.swimmer1Name || 'another'}'s lesson at its old time. Undo or move that lesson first.`); return; }
+            const next = new Map(draft);
+            next.delete(id);
+            setDraft(next);
+        };
+        const slotOf = (data) => (data && !data.cancelled ? { dateKey: data.dateKey, time: data.time } : null);
+        const lessonName = ({ before, after }) => {
+            const l = before || after, [y, m, d] = l.dateKey.split('-').map(Number);
+            return `${l.swimmer1Name || 'a swimmer'}'s lesson on ${new Date(y, m, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })} at ${l.time}`;
+        };
+        // The Done button: saves everything, then sends each family one email.
+        const [finishing, setFinishing] = useState('');
+        const finishChanges = async () => {
+            const news = [], lessons = draft, held = { ...heldSettings.current };
+            if (hasChanges) {
+                setFinishing('Saving your changes…');
+                const settings = Object.fromEntries(Object.entries(held).map(([name, h]) => [name, h.data]));
+                if (held.paid) {
+                    // Only what was ticked or unticked here, in case another device changed others
+                    const was = new Set((held.paid.base || {}).data || []), is = new Set(held.paid.data.data), paid = new Set((savedSettings.current.paid || {}).data || []);
+                    is.forEach(id => { if (!was.has(id)) paid.add(id); });
+                    was.forEach(id => { if (!is.has(id)) paid.delete(id); });
+                    settings.paid = { data: [...paid] };
+                }
+                const students = withStudentsFrom(manualStudents, [...lessons.values()].filter(c => c.student && c.after).map(c => c.after));
+                if (students !== manualStudents) settings.students = { data: students };
+                let result;
+                try { result = await SwimBookings.saveDraft(db, lessons, settings); }
+                catch (e) {
+                    console.error('Could not save changes:', e);
+                    alert('Your changes could not be saved. They are still here, so please check your connection and click Done again.');
+                    setFinishing('');
+                    return;
+                }
+                const { saved, taken, changed } = result;
+                Object.keys(held).forEach(name => { if (heldSettings.current[name] === held[name]) delete heldSettings.current[name]; });
+                Object.entries(settings).forEach(([name, data]) => { savedSettings.current[name] = data; if (!heldSettings.current[name]) showSetting(name, data); });
+                setSettingsHeld(Object.keys(heldSettings.current).length > 0);
+                const savedDraft = new Map(saved.map(id => [id, lessons.get(id)]));
+                setSavedSchedule(s => SwimBookings.applyDraft(s, savedDraft));
+                setDraft(d => {
+                    const next = new Map(d);
+                    // Anything changed again while this was saving now builds on what was saved
+                    saved.forEach(id => { const c = next.get(id); c && c !== lessons.get(id) ? next.set(id, { ...c, before: lessons.get(id).after }) : next.delete(id); });
+                    changed.forEach(id => next.delete(id));
+                    taken.forEach(id => next.set(id, { ...next.get(id), taken: true }));
+                    return next;
+                });
+                ChangeEmails.coach.hold([...savedDraft].filter(([, c]) => c.email && (c.after || c.before).email && !(c.before && c.before.cancelled)
+                    && (slotOf(c.after) || SwimBookings.isUpcoming(c.before.dateKey, c.before.time))).map(([id, c]) => ({
+                    lesson: { ...(c.after || c.before), id, familyId: c.familyId }, before: c.before, from: slotOf(c.before), to: slotOf(c.after)
+                })), [], pools);
+                if (saved.length || Object.keys(settings).length) news.push('Your changes are saved.');
+                if (taken.length) news.push(`Not saved, because someone else has just booked the new time: ${taken.map(id => lessonName(lessons.get(id))).join('; ')}. Please choose another time, then click Done.`);
+                if (changed.length) news.push(`Not saved, because the family changed it first: ${changed.map(id => lessonName(lessons.get(id))).join('; ')}. The dashboard now shows what they did.`);
+            }
+            if (ChangeEmails.coach.isWaiting()) {
+                setFinishing('Saved. Sending emails…');
+                const { told, failed } = await ChangeEmails.coach.send();
+                if (told.length) news.push(`Email sent to ${told.join(', ')}.`);
+                if (failed.length) news.push(`These emails could not be sent: ${failed.join(', ')}. Click Done to try them again.`);
+            }
+            setFinishing('');
+            // After React has shown the result, since an alert freezes the page
+            setTimeout(() => alert(news.join('\n\n')), 50);
+        };
+        // Ask before leaving the page with changes that aren't saved or emailed.
+        useEffect(() => {
+            if (!hasChanges && !finishing) return;
+            const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+            window.addEventListener('beforeunload', warn);
+            return () => window.removeEventListener('beforeunload', warn);
+        }, [hasChanges, finishing]);
+        const mayLeave = () => !hasChanges || confirm('Leave without saving? The changes you have not clicked Done for will be lost.');
 
         // Book lessons from the public calendar. `entries` is [{ dateKey, lesson }]; either all
         // of them are saved or none are. Returns the family id, or throws if nothing was booked.
@@ -273,15 +361,31 @@
             if (familyIds[0] !== familyId) setFamilyIds(SwimBookings.rememberFamily(familyId));
             return familyId;
         };
+        // Saves a family's changes to its own lessons: [{ lesson, from, to }], `to` null to cancel.
+        // Resolves to the same changes as { saved, conflicts, failed }: conflicts are those whose
+        // new time someone else has booked. They don't stop the others.
+        const saveFamilyChanges = async (changes) => {
+            if (!db || scheduleState !== 'ready') throw new Error('Schedule not loaded');
+            const taken = new Set(await SwimBookings.findTaken(db, changes.filter(c => c.to).map(c => c.to)));
+            const outcomes = await Promise.all(changes.map(c => taken.has(c.to) ? 'conflicts' : changeLesson({ ...c.lesson, ...c.from }, c.to).then(() => 'saved', e => {
+                if (e instanceof SwimBookings.SlotTakenError) return 'conflicts'; // booked since the check
+                console.error('Change failed:', e);
+                return 'failed';
+            })));
+            const those = (outcome) => changes.filter((c, i) => outcomes[i] === outcome);
+            return { saved: those('saved'), conflicts: those('conflicts'), failed: those('failed') };
+        };
         // A family moving (`to` = { dateKey, time }) or cancelling (`to` = null) its own lesson.
         const changeLesson = async (lesson, to) => {
             if (!db || scheduleState !== 'ready') throw new Error('Schedule not loaded');
             await SwimBookings.changeLesson(db, lesson, to);
         };
-        // Times a family can choose on a day, the same ones the booking form would offer.
-        const getOpenTimes = (year, month, day, poolId) => {
+        // Times a family can choose on a day, the same ones the booking form would offer. `held`
+        // is slots they have already picked for their other lessons.
+        const getOpenTimes = (year, month, day, poolId, held = []) => {
             if (isDateBlocked(year, month, day, poolId)) return [];
-            const taken = getActiveLessons(`${year}-${month}-${day}`).map(l => l.time);
+            const dateKey = `${year}-${month}-${day}`;
+            const taken = [...getActiveLessons(dateKey), ...held.filter(s => s.dateKey === dateKey)].map(l => l.time);
             return getLessonTimesForDate(year, month, day, poolId).filter(t => !taken.includes(t)).slice(0, 2);
         };
         // How full a day is, for drawing it on a calendar.
@@ -289,14 +393,17 @@
             const times = getLessonTimesForDate(year, month, day, poolId);
             return { blocked: isDateBlocked(year, month, day, poolId), total: times.length, booked: getActiveLessons(`${year}-${month}-${day}`).filter(l => times.includes(l.time)).length };
         };
-        const savePaid = async (paid) => {
-            if (!db) return;
-            try { await db.collection('swimLessons').doc('paid').set({ data: Array.from(paid) }); }
-            catch (e) { console.error('Error saving paid:', e); alert('Could not save payment status. Check Firestore rules — the "paid" document may not be permitted.'); }
-        };
+        const savePaid = (paid) => holdSetting('paid', { data: Array.from(paid) });
         const isPaid = (lesson) => !!paidLessons && paidLessons.has(lesson.id);
-        // Flags lessons a family moved or cancelled itself.
-        const familyChangeNote = (lesson) => {
+        // Flags changes that aren't saved yet, and lessons a family moved or cancelled itself.
+        const changeNote = (lesson) => {
+            const change = draft.get(lesson.id);
+            if (change) return (
+                <div className="unsaved-note">
+                    {!lesson.isCancelled && (change.taken || isDoubleBooked(lesson.dateKey, lesson.time)) ? 'This time was just booked. Choose another.' : 'Not saved yet'}
+                    <button type="button" disabled={!!finishing} onClick={() => undoLesson(lesson.id)}>Undo</button>
+                </div>
+            );
             if (lesson.isCancelled) return lesson.cancelledBy === 'family' && <div className="family-change">By parent</div>;
             if (!lesson.movedFrom) return null;
             const [dateKey, time] = lesson.movedFrom.split('_');
@@ -333,45 +440,29 @@
                 const id = idByOldTime[k] || idByTime[k];
                 if (id) { newPaid.delete(k); newPaid.add(id); }
             });
-            setPaidLessons(newPaid);
-            savePaid(newPaid);
+            db.collection('swimLessons').doc('paid').set({ data: [...newPaid] }).catch(e => console.error('Could not update payment records:', e));
         }, [isAdmin, scheduleState, paidLessons]);
-        const saveSettings = async (blocked, weekdays, start, end, weekdayTimes = null, dateTimes = null) => {
-            if (!db) return;
-            try {
-                const settingsData = {
-                    blockedDates: Array.from(blocked),
-                    blockedWeekdays: Array.from(weekdays),
-                    dateWindowStart: start,
-                    dateWindowEnd: end,
-                    weekdayTimeSettings: weekdayTimes !== null ? weekdayTimes : weekdayTimeSettings,
-                    dateTimeSettings: dateTimes !== null ? dateTimes : dateTimeSettings
-                };
-                await db.collection('swimLessons').doc('settings').set(settingsData);
-            }
-            catch (e) { console.error('Error saving settings:', e); alert('Could not save settings. Please refresh the page and try again.'); }
-        };
-        const saveStudentNotes = async (notes) => {
-            if (!db) return;
-            try { await db.collection('swimLessons').doc('studentNotes').set({ data: notes }); }
-            catch (e) { console.error('Error saving student notes:', e); alert('Could not save student notes. Please refresh the page and try again.'); }
-        };
-        const saveManualStudents = async (students) => {
-            if (!db) return;
-            try { await db.collection('swimLessons').doc('students').set({ data: students }); }
-            catch (e) { console.error('Error saving students:', e); alert('Could not save student. Check Firestore rules — the "students" document may not be permitted.'); }
-        };
+        // These keep a changed document until Done is clicked. The caller also puts it on screen.
+        const saveSettings = (blocked, weekdays, start, end, weekdayTimes = null, dateTimes = null) => holdSetting('settings', {
+            blockedDates: Array.from(blocked),
+            blockedWeekdays: Array.from(weekdays),
+            dateWindowStart: start,
+            dateWindowEnd: end,
+            weekdayTimeSettings: weekdayTimes !== null ? weekdayTimes : weekdayTimeSettings,
+            dateTimeSettings: dateTimes !== null ? dateTimes : dateTimeSettings
+        });
+        const saveStudentNotes = (notes) => holdSetting('studentNotes', { data: notes });
+        const saveManualStudents = (students) => holdSetting('students', { data: students });
+        const savePools = (p) => holdSetting('pools', { data: p });
+        const savePoolSettings = (ps) => holdSetting('poolSettings', { data: ps });
 
-        // Upsert a student record from a lesson's swimmer info.
-        // Called on every admin booking/edit so the students doc stays in sync. Skipped for
-        // public bookings: visitors can't read or write the students doc, and the Students
-        // tab already picks those swimmers up from their lessons.
-        const syncStudentFromLesson = async (lessonInfo) => {
-            if (!lessonInfo || !isAdmin) return;
-            let students = [...manualStudents];
+        // The student list with the swimmers of these lessons added or brought up to date, so it
+        // stays in step with what the admin books and edits. The same list if nothing changed.
+        const withStudentsFrom = (list, lessons) => {
+            const students = [...list];
             let changed = false;
 
-            const upsert = (name, birthday) => {
+            const upsert = (lessonInfo, name, birthday) => {
                 if (!name) return;
                 const key = name.toLowerCase().trim();
                 const idx = students.findIndex(s => s.name && s.name.toLowerCase().trim() === key);
@@ -397,36 +488,20 @@
                 }
             };
 
-            upsert(lessonInfo.swimmer1Name, lessonInfo.swimmer1Birthday);
-            if (lessonInfo.lessonType === 'group' && lessonInfo.swimmer2Name) {
-                upsert(lessonInfo.swimmer2Name, lessonInfo.swimmer2Birthday);
-            }
-
-            if (changed) {
-                setManualStudents(students);
-                await saveManualStudents(students);
-            }
+            lessons.forEach(lesson => {
+                upsert(lesson, lesson.swimmer1Name, lesson.swimmer1Birthday);
+                if (lesson.lessonType === 'group' && lesson.swimmer2Name) upsert(lesson, lesson.swimmer2Name, lesson.swimmer2Birthday);
+            });
+            return changed ? students : list;
         };
-        const savePools = async (p) => {
-            if (!db) { setPoolSaveError('Firebase is not connected. Pool data cannot be saved.'); return; }
-            try {
-                await db.collection('swimLessons').doc('pools').set({ data: p });
-                setPoolSaveError(null);
-            }
-            catch (e) {
-                console.error('Error saving pools:', e);
-                setPoolSaveError(`Failed to save pool data: ${e.message || e.code || 'Unknown error'}. Check Firestore security rules — the "pools" document may not be permitted.`);
-            }
-        };
-        const savePoolSettings = async (ps) => {
-            if (!db) return;
-            try {
-                await db.collection('swimLessons').doc('poolSettings').set({ data: ps });
-            }
-            catch (e) {
-                console.error('Error saving pool settings:', e);
-                setPoolSaveError(prev => prev || `Failed to save pool settings: ${e.message || e.code || 'Unknown error'}.`);
-            }
+        // For lessons the admin books on the public calendar, which save right away. Skipped for
+        // visitors: they can't read or write the student list.
+        const syncStudentFromLesson = async (lesson) => {
+            if (!isAdmin) return;
+            const students = withStudentsFrom(manualStudents, [lesson]);
+            if (students === manualStudents) return;
+            try { await db.collection('swimLessons').doc('students').set({ data: students }); }
+            catch (e) { console.error('Error saving students:', e); }
         };
 
         // Reset all booking data
@@ -435,6 +510,7 @@
                 if (!db) throw new Error('Firebase not connected');
                 await SwimBookings.deleteAll(db);
                 await db.collection('swimLessons').doc('settings').set({ blockedDates: [], blockedWeekdays: [], dateWindowStart: '', dateWindowEnd: '' });
+                forgetChanges();
             } catch (e) {
                 console.error('Error resetting data:', e);
                 alert('The reset did not finish. Please check your connection and try again.');
@@ -486,15 +562,18 @@
 
         useEffect(() => { setShowAdmin(adminRequested && isAdmin); }, [adminRequested, isAdmin]);
 
-        const exitAdmin = () => { window.history.replaceState({}, document.title, window.location.pathname); setAdminRequested(false); };
+        const exitAdmin = () => { if (!mayLeave()) return; forgetChanges(); window.history.replaceState({}, document.title, window.location.pathname); setAdminRequested(false); };
         const handleAdminSignIn = async () => {
             setSignInError('');
             try { await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()); }
             catch (e) { console.error('Sign-in failed:', e); setSignInError('Sign-in failed' + (e && e.code ? ' (' + e.code + ')' : '') + '. Please try again.'); }
         };
         const handleAdminSignOut = async () => {
+            if (!mayLeave()) return;
+            forgetChanges();
             try { await auth.signOut(); } catch (e) { console.error('Sign-out failed:', e); }
-            exitAdmin();
+            window.history.replaceState({}, document.title, window.location.pathname);
+            setAdminRequested(false);
         };
 
         useEffect(() => {
@@ -713,31 +792,14 @@
         const lessonsBeingCancelled = (target) => target.type === 'single' ? [{ dateKey: target.dateKey, lesson: target.lesson }]
             : target.type === 'date' ? target.lessons.map(lesson => ({ dateKey: target.dateKey, lesson }))
             : target.lessons;
-        // One email per swimmer, listing every lesson of theirs that was cancelled.
-        const cancellationEmails = (items) => {
-            const today = new Date(); today.setHours(0, 0, 0, 0);
-            const groups = {};
-            items.forEach(({ dateKey, lesson }) => {
-                const [y, m, d] = dateKey.split('-').map(Number);
-                if (!lesson.email || new Date(y, m, d) < today) return;
-                const key = [lesson.familyId, lesson.swimmer1Name, lesson.swimmer2Name].join('|');
-                (groups[key] = groups[key] || { lesson, familyId: lesson.familyId, slots: [] }).slots.push({ dateKey, time: lesson.time });
-            });
-            return Object.values(groups);
-        };
-        const emailCancellations = async (items) => {
-            const failed = [];
-            const emails = cancellationEmails(items);
-            for (const [i, info] of emails.entries()) {
-                if (i > 0) await new Promise(r => setTimeout(r, 1100)); // EmailJS limits how fast emails go out
-                try { await LessonEmails.toFamily('cancelled', { by: 'coach', pools, ...info }); }
-                catch (e) { console.error('Cancellation email failed:', e); failed.push(info.lesson.email); }
-            }
-            if (failed.length) alert(`The cancellation is saved, but these emails could not be sent: ${failed.join(', ')}`);
-        };
-
-        const confirmCancellation = async () => {
+        const canEmail = ({ lesson, dateKey }) => !!lesson.email && SwimBookings.isUpcoming(dateKey, lesson.time);
+        const familiesToEmail = (items) => new Set(items.filter(canEmail).map(({ lesson }) => `${lesson.familyId} ${lesson.email}`)).size;
+        const confirmCancellation = () => {
             const target = cancelTarget;
+            if (lessonsBeingCancelled(target).some(({ dateKey, lesson }) => isDoubleBooked(dateKey, lesson.time))) {
+                alert('A family has just booked a time where you have an unsaved lesson. Please move or undo your lesson at that time first.');
+                return;
+            }
             const newCancelled = new Set(cancelledLessons);
             const newBlockedDates = new Set(blockedDates);
             setShowCancelModal(false);
@@ -753,20 +815,17 @@
             } else {
                 newCancelled.add(`${target.dateKey}-${target.lesson.time}`);
             }
-            setSavingIndicator(true);
-            const saved = await saveSchedule(bookedLessons, newCancelled);
-            if (saved && target.type !== 'single') {
+            if (!changeSchedule(bookedLessons, newCancelled, { email: emailCancellation })) return;
+            if (target.type !== 'single') {
                 setBlockedDates(newBlockedDates);
-                await saveSettings(newBlockedDates, blockedWeekdays, dateWindowStart, dateWindowEnd);
+                saveSettings(newBlockedDates, blockedWeekdays, dateWindowStart, dateWindowEnd);
             }
-            if (saved && emailCancellation) await emailCancellations(lessonsBeingCancelled(target));
-            setSavingIndicator(false);
         };
 
         // Cancellations are held as `${dateKey}-${time}`, so putting a lesson into a slot has to
         // drop any earlier cancellation of that slot or the lesson would look cancelled too.
         const withoutCancellation = (slotKey) => { const next = new Set(cancelledLessons); next.delete(slotKey); return next; };
-        const restoreLesson = (lesson) => saveSchedule(bookedLessons, withoutCancellation(`${lesson.dateKey}-${lesson.time}`));
+        const restoreLesson = (lesson) => changeSchedule(bookedLessons, withoutCancellation(`${lesson.dateKey}-${lesson.time}`));
 
         const cancelSingleLesson = (dateKey, lesson) => {
             setEmailCancellation(true);
@@ -793,7 +852,7 @@
             });
         };
 
-        const saveEditedLesson = async () => {
+        const saveEditedLesson = () => {
             if (!editingLesson) return;
             
             const oldDateKey = editingLesson.dateKey;
@@ -827,7 +886,7 @@
             if (oldDateKey !== newDateKey || oldTime !== newTime) {
                 // Remove from old location
                 if (newBookedLessons[oldDateKey]) {
-                    newBookedLessons[oldDateKey] = newBookedLessons[oldDateKey].filter(l => l.time !== oldTime);
+                    newBookedLessons[oldDateKey] = newBookedLessons[oldDateKey].filter(l => l.id !== editingLesson.id);
                     if (newBookedLessons[oldDateKey].length === 0) {
                         delete newBookedLessons[oldDateKey];
                     }
@@ -844,29 +903,18 @@
             } else {
                 // Just update in place
                 newBookedLessons[oldDateKey] = newBookedLessons[oldDateKey].map(l => 
-                    l.time === oldTime ? updatedLesson : l
+                    l.id === editingLesson.id ? updatedLesson : l
                 );
             }
             
-            setSavingIndicator(true);
-            const saved = await saveSchedule(newBookedLessons, withoutCancellation(`${newDateKey}-${newTime}`));
-            if (saved) await syncStudentFromLesson(updatedLesson);
-            setSavingIndicator(false);
-            if (!saved) return;
-            if (editLessonData.emailConfirmation && updatedLesson.email) {
-                const from = { dateKey: oldDateKey, time: oldTime }, to = { dateKey: newDateKey, time: newTime };
-                const moved = oldDateKey !== newDateKey || oldTime !== newTime;
-                if (moved || LessonEmails.detailsChanged(editingLesson, updatedLesson, pools)) {
-                    emailFamily(moved ? 'rescheduled' : 'updated', { lesson: updatedLesson, before: editingLesson, familyId: updatedLesson.familyId, from, to, slots: [to] });
-                }
-            }
+            if (!changeSchedule(newBookedLessons, withoutCancellation(`${newDateKey}-${newTime}`), { email: !!editLessonData.emailConfirmation, student: true })) return;
             setEditingLesson(null);
             setEditLessonData({});
         };
 
         // Update a parent's name and contact details, given as they were before ({ name, email }).
         // A parent with an email address is updated for all of their swimmers.
-        const updateStudentContact = async (studentName, oldParent, newContactData) => {
+        const updateStudentContact = (studentName, oldParent, newContactData) => {
             const clean = (text) => (text || '').toLowerCase().trim();
             const matches = (lessonOrStudent, isThisStudent) => clean(lessonOrStudent.parentName) === clean(oldParent.name)
                 && (isThisStudent || (!!clean(oldParent.email) && clean(lessonOrStudent.email) === clean(oldParent.email)));
@@ -885,15 +933,11 @@
             const newManualStudents = manualStudents.map(ms => matches(ms, clean(ms.name) === student) ? { ...ms, ...contact } : ms);
             const manualChanged = JSON.stringify(newManualStudents) !== JSON.stringify(manualStudents);
 
-            setSavingIndicator(true);
-            if (updated) {
-                if (!(await saveSchedule(newBookedLessons))) { setSavingIndicator(false); return; }
-            }
+            if (updated && !changeSchedule(newBookedLessons)) return;
             if (manualChanged) {
                 setManualStudents(newManualStudents);
-                await saveManualStudents(newManualStudents);
+                saveManualStudents(newManualStudents);
             }
-            setSavingIndicator(false);
 
             setEditingStudentContact(null);
             setEditContactData({ parentName: '', email: '', phone: '' });
@@ -904,7 +948,7 @@
         // (which are keyed by the lowercased name, so a rename must move the note too).
         // A birthday of null leaves birthdays alone, so a rename can't change them.
         // `onlyParent` limits it to one family, for when two families' swimmers share a name.
-        const updateStudentProfile = async (oldName, newName, newBirthday, onlyParent) => {
+        const updateStudentProfile = (oldName, newName, newBirthday, onlyParent) => {
             const inFamily = (record) => !onlyParent || (record.parentName || '').toLowerCase().trim() === onlyParent.toLowerCase().trim();
             const trimmedNewName = newName.trim();
             if (!trimmedNewName) return;
@@ -946,19 +990,15 @@
                 notesChanged = true;
             }
 
-            setSavingIndicator(true);
-            if (lessonsUpdated) {
-                if (!(await saveSchedule(newBookedLessons))) { setSavingIndicator(false); return; }
-            }
+            if (lessonsUpdated && !changeSchedule(newBookedLessons)) return;
             if (manualChanged) {
                 setManualStudents(newManualStudents);
-                await saveManualStudents(newManualStudents);
+                saveManualStudents(newManualStudents);
             }
             if (notesChanged) {
                 setStudentNotes(newNotes);
-                await saveStudentNotes(newNotes);
+                saveStudentNotes(newNotes);
             }
-            setSavingIndicator(false);
 
             setSelectedStudentKey(newKey);
             setEditingStudentProfile(false);
@@ -966,7 +1006,7 @@
 
         // Permanently remove a student: their manual record, their notes, and every
         // lesson (past, upcoming, cancelled) where they appear as swimmer1 or swimmer2.
-        const deleteStudent = async (studentName) => {
+        const deleteStudent = (studentName) => {
             const key = studentName.toLowerCase().trim();
 
             let newBookedLessons = {};
@@ -988,25 +1028,21 @@
             const notesChanged = Object.prototype.hasOwnProperty.call(newNotes, key);
             if (notesChanged) delete newNotes[key];
 
-            setSavingIndicator(true);
-            if (lessonsChanged) {
-                if (!(await saveSchedule(newBookedLessons))) { setSavingIndicator(false); return; }
-            }
+            if (lessonsChanged && !changeSchedule(newBookedLessons, cancelledLessons, { email: false })) return;
             if (manualChanged) {
                 setManualStudents(newManualStudents);
-                await saveManualStudents(newManualStudents);
+                saveManualStudents(newManualStudents);
             }
             if (notesChanged) {
                 setStudentNotes(newNotes);
-                await saveStudentNotes(newNotes);
+                saveStudentNotes(newNotes);
             }
-            setSavingIndicator(false);
 
             if (selectedStudentKey === key) setSelectedStudentKey(null);
         };
 
         // Add a manual student (with optional contact info)
-        const addManualStudent = async () => {
+        const addManualStudent = () => {
             if (!newStudentData.name.trim()) return;
             const student = {
                 id: 'ms-' + Date.now(),
@@ -1018,16 +1054,14 @@
             };
             const updated = [...manualStudents, student];
             setManualStudents(updated);
-            setSavingIndicator(true);
-            await saveManualStudents(updated);
-            setSavingIndicator(false);
+            saveManualStudents(updated);
             setShowAddStudentModal(false);
             setNewStudentData({ name: '', birthday: '', parentName: '', email: '', phone: '' });
             setSelectedStudentKey(student.name.toLowerCase().trim());
         };
 
         // Schedule a lesson manually for the selected student
-        const addManualLesson = async () => {
+        const addManualLesson = () => {
             if (!selectedStudentKey || !newLessonData.date || !newLessonData.time) return;
             const studentRecord = getAllStudents().find(s => s.name && s.name.toLowerCase().trim() === selectedStudentKey);
             if (!studentRecord) return;
@@ -1050,38 +1084,24 @@
             // manually added lesson on a previously-cancelled slot shows as active.
             const kept = (bookedLessons[dateKey] || []).filter(l => !(l.time === newLessonData.time && cancelledLessons.has(`${dateKey}-${l.time}`)));
             const newBookedLessons = { ...bookedLessons, [dateKey]: [...kept, lesson] };
-            setSavingIndicator(true);
-            const saved = await saveSchedule(newBookedLessons, withoutCancellation(`${dateKey}-${newLessonData.time}`));
-            if (saved) await syncStudentFromLesson(lesson);
-            setSavingIndicator(false);
-            if (!saved) return;
+            if (!changeSchedule(newBookedLessons, withoutCancellation(`${dateKey}-${newLessonData.time}`), { email: newLessonData.emailConfirmation, student: true })) return;
             setShowAddLessonModal(false);
-            if (newLessonData.emailConfirmation && lesson.email) {
-                const slot = { dateKey, time: lesson.time };
-                const { familyId } = saved.booked[dateKey].find(l => l.time === lesson.time && !saved.cancelled.has(`${dateKey}-${l.time}`));
-                emailFamily('booked', { lesson, familyId, slots: [slot] });
-            }
             setNewLessonData({ date: '', time: '4:00 PM', lessonType: 'private', poolId: '', emailConfirmation: true });
         };
 
-        // Email a family about something changed here in the dashboard (see emails.js).
-        const emailFamily = async (kind, info) => {
+        // The "Email Private Link" button: sends the family its private link.
+        const sendLinkEmail = async (swimmerName) => {
+            const upcoming = getUpcomingLessonsForSwimmers([swimmerName], savedSchedule.booked, savedSchedule.cancelled, pools).filter(l => l.lesson.email);
+            if (upcoming.length === 0) { alert('No saved upcoming lessons with an email address found for that swimmer.'); return; }
+            const next = upcoming[0];
             setSavingIndicator(true);
             try {
-                await LessonEmails.toFamily(kind, { by: 'coach', pools, ...info });
-                alert(`Email sent to ${info.lesson.email}.`);
+                await LessonEmails.toFamily('link', { pools, lesson: next.lesson, familyId: next.lesson.familyId, slots: [next], total: upcoming.length });
+                alert(`Email sent to ${next.lesson.email}.`);
             } catch (e) {
                 console.error('Email failed:', e);
-                alert(`The change is saved, but the email to ${info.lesson.email || 'this family'} could not be sent.`);
+                alert(`The email to ${next.lesson.email} could not be sent.`);
             } finally { setSavingIndicator(false); }
-        };
-
-        // The "Email Private Link" button: sends the family its private link.
-        const sendLinkEmail = (swimmerName) => {
-            const upcoming = getUpcomingLessonsForSwimmers([swimmerName], bookedLessons, cancelledLessons, pools).filter(l => l.lesson.email);
-            if (upcoming.length === 0) { alert('No upcoming lessons with an email address found for that swimmer.'); return; }
-            const next = upcoming[0];
-            emailFamily('link', { lesson: next.lesson, familyId: next.lesson.familyId, slots: [next], total: upcoming.length });
         };
 
         const getAllLessons = () => {
@@ -1437,6 +1457,7 @@ END:VEVENT
                             date: lessonDate,
                             dateKey,
                             time: lesson.time,
+                            id: lesson.id,
                             type: lesson.lessonType,
                             isCancelled,
                             parentName: lesson.parentName
@@ -1495,6 +1516,7 @@ END:VEVENT
                             date: lessonDate,
                             dateKey,
                             time: lesson.time,
+                            id: lesson.id,
                             type: lesson.lessonType,
                             isCancelled,
                             parentName: lesson.parentName
@@ -1543,12 +1565,10 @@ END:VEVENT
             })).sort((a, b) => getFamilyLastName(a).localeCompare(getFamilyLastName(b)) || a.name.localeCompare(b.name));
         };
 
-        const updateStudentNote = async (studentKey, note) => {
+        const updateStudentNote = (studentKey, note) => {
             const newNotes = { ...studentNotes, [studentKey]: note };
             setStudentNotes(newNotes);
-            setSavingIndicator(true);
-            await saveStudentNotes(newNotes);
-            setSavingIndicator(false);
+            saveStudentNotes(newNotes);
         };
 
         if (isLoading || (showAdmin && scheduleState === 'loading')) {
@@ -1593,9 +1613,9 @@ END:VEVENT
 
         if (showAdmin) {
             const allLessons = getAllLessons();
-            const displayedLessons = hideCancelled ? allLessons.filter(l => !l.isCancelled) : allLessons;
+            const displayedLessons = hideCancelled ? allLessons.filter(l => !l.isCancelled || draft.has(l.id)) : allLessons;
             const pastLessons = getPastLessons();
-            const displayedPast = hideCancelled ? pastLessons.filter(l => !l.isCancelled) : pastLessons;
+            const displayedPast = hideCancelled ? pastLessons.filter(l => !l.isCancelled || draft.has(l.id)) : pastLessons;
             const pastOwed = pastLessons.filter(l => !l.isCancelled && !l.isPaid).reduce((sum, l) => sum + (l.price || 0), 0);
             const firstAvailable = getFirstAvailableDate();
             return (
@@ -1657,14 +1677,14 @@ END:VEVENT
                                     <thead><tr><th>Date</th><th>Time</th><th>Pool</th><th>Type</th><th>Parent</th><th>Swimmer(s)</th><th>Contact</th><th>Price</th><th>Paid</th><th>Action</th></tr></thead>
                                     <tbody>
                                         {displayedLessons.length === 0 ? <tr><td colSpan="10" className="no-lessons">No upcoming lessons booked yet.</td></tr> : displayedLessons.map((lesson, i) => (
-                                            <tr key={i} className={lesson.isCancelled ? 'cancelled' : ''}>
+                                            <tr key={i} className={`${lesson.isCancelled ? 'cancelled' : ''} ${draft.has(lesson.id) ? 'unsaved' : ''}`}>
                                                 <td>{lesson.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</td>
                                                 <td>{lesson.time}</td>
                                                 <td style={{fontSize: '0.8rem'}}>
                                                     <div style={{fontWeight: 500}}>{getPoolName(lesson.poolId)}</div>
                                                     {lesson.poolId && getPoolAddress(lesson.poolId) && <div style={{color: '#64748b', fontSize: '0.75rem'}}>{getPoolAddress(lesson.poolId)}</div>}
                                                 </td>
-                                                <td>{familyChangeNote(lesson)}{lesson.isCancelled ? <span className="lesson-type-badge cancelled">Cancelled</span> : <span className={`lesson-type-badge ${lesson.lessonType || 'private'}`}>{lesson.lessonType === 'group' ? 'Group' : 'Private'}</span>}</td>
+                                                <td>{changeNote(lesson)}{lesson.isCancelled ? <span className="lesson-type-badge cancelled">Cancelled</span> : <span className={`lesson-type-badge ${lesson.lessonType || 'private'}`}>{lesson.lessonType === 'group' ? 'Group' : 'Private'}</span>}</td>
                                                 <td>{lesson.parentName || '-'}</td>
                                                 <td>{lesson.swimmer1Name ? <>{lesson.swimmer1Name}{lesson.swimmer1Birthday ? ` (${calculateAge(lesson.swimmer1Birthday)})` : ''}{lesson.swimmer2Name && <><br/>{lesson.swimmer2Name}{lesson.swimmer2Birthday ? ` (${calculateAge(lesson.swimmer2Birthday)})` : ''}</>}</> : '-'}</td>
                                                 <td>{lesson.email || lesson.phone ? <>{lesson.email && <div>{lesson.email}</div>}{lesson.phone && <div>{lesson.phone}</div>}</> : '-'}</td>
@@ -1681,7 +1701,7 @@ END:VEVENT
                                                         <button className="btn btn-small" style={{background: '#3b82f6', color: 'white'}} onClick={() => startEditingLesson(lesson)}>Edit</button>
                                                         <button className="btn btn-danger btn-small" onClick={() => cancelSingleLesson(lesson.dateKey, lesson)}>Cancel</button>
                                                     </div>
-                                                ) : (
+                                                ) : !draft.has(lesson.id) && (
                                                     <button className="btn btn-small" style={{background: '#059669', color: 'white'}} onClick={() => restoreLesson(lesson)}>Restore</button>
                                                 )}</td>
                                             </tr>
@@ -1710,14 +1730,14 @@ END:VEVENT
                                     <thead><tr><th>Date</th><th>Time</th><th>Pool</th><th>Type</th><th>Parent</th><th>Swimmer(s)</th><th>Contact</th><th>Price</th><th>Paid</th><th>Action</th></tr></thead>
                                     <tbody>
                                         {displayedPast.length === 0 ? <tr><td colSpan="10" className="no-lessons">No past lessons yet.</td></tr> : displayedPast.map((lesson, i) => (
-                                            <tr key={i} className={lesson.isCancelled ? 'cancelled' : ''}>
+                                            <tr key={i} className={`${lesson.isCancelled ? 'cancelled' : ''} ${draft.has(lesson.id) ? 'unsaved' : ''}`}>
                                                 <td>{lesson.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</td>
                                                 <td>{lesson.time}</td>
                                                 <td style={{fontSize: '0.8rem'}}>
                                                     <div style={{fontWeight: 500}}>{getPoolName(lesson.poolId)}</div>
                                                     {lesson.poolId && getPoolAddress(lesson.poolId) && <div style={{color: '#64748b', fontSize: '0.75rem'}}>{getPoolAddress(lesson.poolId)}</div>}
                                                 </td>
-                                                <td>{familyChangeNote(lesson)}{lesson.isCancelled ? <span className="lesson-type-badge cancelled">Cancelled</span> : <span className={`lesson-type-badge ${lesson.lessonType || 'private'}`}>{lesson.lessonType === 'group' ? 'Group' : 'Private'}</span>}</td>
+                                                <td>{changeNote(lesson)}{lesson.isCancelled ? <span className="lesson-type-badge cancelled">Cancelled</span> : <span className={`lesson-type-badge ${lesson.lessonType || 'private'}`}>{lesson.lessonType === 'group' ? 'Group' : 'Private'}</span>}</td>
                                                 <td>{lesson.parentName || '-'}</td>
                                                 <td>{lesson.swimmer1Name ? <>{lesson.swimmer1Name}{lesson.swimmer1Birthday ? ` (${calculateAge(lesson.swimmer1Birthday)})` : ''}{lesson.swimmer2Name && <><br/>{lesson.swimmer2Name}{lesson.swimmer2Birthday ? ` (${calculateAge(lesson.swimmer2Birthday)})` : ''}</>}</> : '-'}</td>
                                                 <td>{lesson.email || lesson.phone ? <>{lesson.email && <div>{lesson.email}</div>}{lesson.phone && <div>{lesson.phone}</div>}</> : '-'}</td>
@@ -2292,7 +2312,7 @@ END:VEVENT
                                                             style={{padding: '0.4rem 0.8rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600}}
                                                         >Edit</button>
                                                         <button
-                                                            onClick={() => { if (confirm(`Remove ${selectedStudent.name}? This permanently deletes their profile and ALL of their booked lessons (past and upcoming). This cannot be undone.`)) deleteStudent(selectedStudent.name); }}
+                                                            onClick={() => { if (confirm(`Remove ${selectedStudent.name}? This deletes their profile and ALL of their booked lessons (past and upcoming). Once you click Done, it cannot be undone.`)) deleteStudent(selectedStudent.name); }}
                                                             style={{padding: '0.4rem 0.8rem', background: '#dc2626', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600}}
                                                         >Delete</button>
                                                         </>}
@@ -2435,7 +2455,7 @@ END:VEVENT
                                                                                 onClick={() => {
                                                                                     // Find the full lesson data from bookedLessons
                                                                                     const lessonsOnDay = bookedLessons[lesson.dateKey] || [];
-                                                                                    const fullLesson = lessonsOnDay.find(l => l.time === lesson.time);
+                                                                                    const fullLesson = lessonsOnDay.find(l => l.id === lesson.id);
                                                                                     if (fullLesson) {
                                                                                         startEditingLesson({
                                                                                             ...fullLesson,
@@ -2477,18 +2497,24 @@ END:VEVENT
                             );
                         })()}
 
-                        {adminTab === 'scheduling' && <AdminSchedulingPanel {...{blockedDates, setBlockedDates, blockedWeekdays, dateWindowStart, dateWindowEnd, handleStartDateChange, handleEndDateChange, setDateWindowStart, setDateWindowEnd, toggleBlockedDate, toggleBlockedWeekday, isDateBlocked, bookedLessons, cancelledLessons, firstAvailableDate: firstAvailable, saveSettings, weekdayTimeSettings, setWeekdayTimeSettings, dateTimeSettings, setDateTimeSettings, pools, setPools, poolSettings, setPoolSettings, savePools, savePoolSettings, poolSaveError, setPoolSaveError}} />}
+                        {adminTab === 'scheduling' && <AdminSchedulingPanel {...{blockedDates, setBlockedDates, blockedWeekdays, dateWindowStart, dateWindowEnd, handleStartDateChange, handleEndDateChange, setDateWindowStart, setDateWindowEnd, toggleBlockedDate, toggleBlockedWeekday, isDateBlocked, bookedLessons, cancelledLessons, firstAvailableDate: firstAvailable, saveSettings, weekdayTimeSettings, setWeekdayTimeSettings, dateTimeSettings, setDateTimeSettings, pools, setPools, poolSettings, setPoolSettings, savePools, savePoolSettings}} />}
                     </div>
+                    {(hasChanges || finishing || ChangeEmails.coach.isWaiting()) && (
+                        <div className="admin-changes">
+                            <DoneBar message={hasChanges ? 'Your changes are not saved yet.' : 'Some emails have not been sent yet.'} busy={finishing} onDone={finishChanges}
+                                onUndo={hasChanges && (() => { if (confirm('Undo every change since you last clicked Done?')) forgetChanges(); })} />
+                        </div>
+                    )}
                     {showCancelModal && cancelTarget && (
                         <div className="modal-overlay">
                             <div className="modal">
                                 <h4 className="danger">Confirm Cancellation</h4>
                                 {cancelTarget.type === 'single' ? <p>Are you sure you want to cancel this lesson?</p> : cancelTarget.type === 'date' ? <p>This day has <strong>{cancelTarget.lessons.length} lesson(s)</strong> booked. Blocking this day will cancel all of them.</p> : <p>There are <strong>{cancelTarget.lessons.length} lesson(s)</strong> booked on {DAYS[cancelTarget.dayIndex]}s. Blocking all {DAYS[cancelTarget.dayIndex]}s will cancel all of them.</p>}
                                 {cancelTarget.type !== 'single' && <div className="conflict-list">{(cancelTarget.type === 'date' ? cancelTarget.lessons : cancelTarget.lessons.slice(0, 5)).map((item, i) => { const lesson = cancelTarget.type === 'date' ? item : item.lesson; const dk = cancelTarget.type === 'date' ? cancelTarget.dateKey : item.dateKey; const [y, m, d] = dk.split('-').map(Number); return <div key={i} className="conflict-date">{new Date(y, m, d).toLocaleDateString()} - {lesson.time} - {lesson.swimmer1Name || 'Unknown'}</div>; })}{cancelTarget.type === 'weekday' && cancelTarget.lessons.length > 5 && <div className="conflict-date">...and {cancelTarget.lessons.length - 5} more</div>}</div>}
-                                {(() => { const n = cancellationEmails(lessonsBeingCancelled(cancelTarget)).length; return n > 0 && (
+                                {(() => { const n = familiesToEmail(lessonsBeingCancelled(cancelTarget)); return n > 0 && (
                                     <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', marginTop: '1rem', cursor: 'pointer'}}>
                                         <input type="checkbox" checked={emailCancellation} onChange={(e) => setEmailCancellation(e.target.checked)} />
-                                        {n === 1 ? 'Email the family that this is cancelled' : `Email the families that this is cancelled (${n} emails)`}
+                                        {n === 1 ? 'Email the family that this is cancelled' : `Email the ${n} families that this is cancelled`}
                                     </label>
                                 ); })()}
                                 <div className="btn-row"><button onClick={confirmCancellation} className="btn btn-danger">Yes, Cancel {cancelTarget.type === 'single' ? 'Lesson' : `${cancelTarget.lessons.length} Lesson(s)`}</button><button onClick={() => { setShowCancelModal(false); setCancelTarget(null); }} className="btn btn-secondary">Go Back</button></div>
@@ -2793,7 +2819,7 @@ END:VEVENT
         if (showLessonsPage) {
             const state = familyIds.length === 0 ? 'none' : familyLoadError ? 'error'
                 : familyIds.some(id => !familyDocs[id]) || scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? 'loading' : 'ready';
-            return <LessonsPage {...{familySchedule, state, pools, changeLesson, getOpenTimes, getDaySlots, forgetFamily}} canChange={scheduleState === 'ready' && bookingOpen === true} />;
+            return <LessonsPage {...{familySchedule, state, pools, saveFamilyChanges, getOpenTimes, getDaySlots, forgetFamily}} canChange={scheduleState === 'ready' && bookingOpen === true} />;
         }
 
         return (

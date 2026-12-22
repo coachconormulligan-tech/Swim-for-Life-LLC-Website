@@ -29,9 +29,10 @@ var LessonEmails = (function () {
     };
 
     // ---- Building blocks. Every field is always filled in, so none is left to EmailJS.
-    const section = (title, parts) => ({ has_title: !!title, title: title || '', title_color: '#0369a1', has_text: false, text: '', text_line: 'none', ...BOXES.plain, rows: [], ...parts });
-    const box = (title, text, kind = 'plain', crossedOut) => section(title, { has_text: true, text, text_line: crossedOut ? 'line-through' : 'none', ...BOXES[kind] });
-    const row = (label, value, style) => value && { label, value: String(value), value_color: { good: '#15803d', old: '#64748b' }[style] || '#1e293b', value_line: style === 'old' ? 'line-through' : 'none' };
+    // A section titled '' starts with just a dividing line.
+    const section = (title, parts) => ({ has_title: title !== null, title: title || '', title_color: '#0369a1', has_text: false, text: '', text_line: 'none', ...BOXES.plain, rows: [], ...parts });
+    const box = (title, text, kind = 'plain') => section(title, { has_text: true, text, ...BOXES[kind] });
+    const row = (label, value, style) => value && { label, value: String(value), value_color: { good: '#15803d', old: '#64748b', cancelled: '#b91c1c' }[style] || '#1e293b', value_line: style === 'old' ? 'line-through' : 'none' };
     const rows = (title, ...items) => section(title, { rows: items.filter(Boolean) });
 
     const day = (slot, withYear) => {
@@ -63,7 +64,7 @@ var LessonEmails = (function () {
     };
     const swimmerText = (lesson) => swimmersOf(lesson).map(([name, birthday]) => birthday ? `${name} (age ${calculateAge(birthday)})` : name).join('\n');
     const typeText = (lesson) => isGroup(lesson) ? 'Group (2 swimmers), 30 minutes' : 'Private (1 swimmer), 30 minutes';
-    const poolRow = ({ lesson, pools }, style) => row('Pool', poolText(lesson, pools), style);
+    const poolRow = ({ lesson, pools }) => row('Pool', poolText(lesson, pools));
     const swimmerRow = ({ lesson }) => row(isGroup(lesson) ? 'Swimmers' : 'Swimmer', swimmerText(lesson));
 
     // Each detail that differs from `before`, the lesson as it was: the old one crossed out,
@@ -81,22 +82,40 @@ var LessonEmails = (function () {
     // The pool is listed after a move unless it is already there as one of the changes.
     const moveRows = (info) => [...timeRows(info), ...changeRows(info),
         (!info.before || info.before.poolId === info.lesson.poolId) && poolRow(info)];
-    const cancelledRows = (info) => rows('Cancelled lesson', row('Time', when(info.slots[0], true), 'old'), poolRow(info, 'old'));
+    const cancelledRows = (info) => rows('Cancelled lesson', row('Time', when(info.slots[0], true), 'cancelled'), poolRow(info));
     const lessonRows = (title, info, lessons) => rows(title, poolRow(info), swimmerRow(info), row('Lesson type', typeText(info.lesson)),
         row(lessons > 1 ? 'Price per lesson' : 'Price', `$${info.lesson.price}`, 'good'),
         lessons > 1 && row('Total', `$${info.lesson.price * lessons} for ${count(lessons)}`, 'good'));
-    // Several changes at once: what happened to each lesson, moved ones first.
-    const summary = ({ changes, pools }, reader) => {
-        const byDate = (list) => list.sort((a, b) => SwimBookings.lessonStart(a.from.dateKey, a.from.time) - SwimBookings.lessonStart(b.from.dateKey, b.from.time));
-        const moved = byDate(changes.filter(c => c.to)), cancelled = byDate(changes.filter(c => !c.to));
-        const several = new Set(changes.map(c => names([c.lesson], reader))).size > 1;
-        const swimmer = (c) => several && row('Swimmer', names([c.lesson], reader));
-        const poolsOf = (list, style) => [...new Set(list.map(c => poolText(c.lesson, pools)))].map(p => row('Pool', p, style));
-        const sections = [
-            moved.length > 0 && rows(moved.length > 1 ? 'Rescheduled lessons' : 'Rescheduled lesson', ...moved.flatMap(c => [swimmer(c), ...timeRows(c)]), ...poolsOf(moved)),
-            cancelled.length > 0 && rows(cancelled.length > 1 ? 'Cancelled lessons' : 'Cancelled lesson', ...cancelled.flatMap(c => [swimmer(c), row('Time', when(c.from, true), 'old')]), ...poolsOf(cancelled, 'old'))
-        ];
-        return { moved: moved.length, cancelled: cancelled.length, sections, look: moved.length ? 'moved' : 'cancelled' };
+    // Several changes at once. Each is { lesson, from, to, before }, as in changes.js.
+    const kindOf = ({ from, to }) => !from ? 'booked' : !to ? 'cancelled' : from.dateKey === to.dateKey && from.time === to.time ? 'modified' : 'rescheduled';
+    const sentenceList = (parts) => parts.join(', ').replace(/, ([^,]*)$/, ' and $1');
+    const summary = ({ changes, pools, who }, reader) => {
+        const start = ({ from, to }) => { const { dateKey, time } = from || to; return SwimBookings.lessonStart(dateKey, time); };
+        const all = [...changes].sort((a, b) => start(a) - start(b));
+        const groups = ['rescheduled', 'modified', 'cancelled', 'booked'].map(kind => ({ kind, list: all.filter(c => kindOf(c) === kind) })).filter(g => g.list.length);
+        const severalSwimmers = new Set(all.map(c => names([c.lesson], reader))).size > 1;
+        const poolNames = [...new Set(all.map(c => poolText(c.lesson, pools)))], onePool = poolNames.length === 1;
+        const swimmer = (c) => severalSwimmers && row('Swimmer', names([c.lesson], reader));
+        const pool = (c) => !onePool && row('Pool', poolText(c.lesson, pools));
+        const title = (kind, list) => `${{ booked: 'New', modified: 'Modified', cancelled: 'Cancelled', rescheduled: 'Rescheduled' }[kind]} lesson${list.length > 1 ? 's' : ''}`;
+        const details = (c) => changeRows({ ...c, pools });
+        const sections = groups.flatMap(({ kind, list }) => kind === 'rescheduled' || kind === 'modified'
+            // Each of these gets its own section so the old and new details stay together
+            ? list.map((c, i) => rows(i ? '' : title(kind, list), swimmer(c), ...(kind === 'modified' ? [row('Time', when(c.to, true))] : timeRows(c)), ...details(c), pool(c)))
+            : [rows(title(kind, list), ...list.flatMap(c => [row(severalSwimmers ? names([c.lesson], reader) : 'Time', when(c.to || c.from, true), kind === 'cancelled' && 'cancelled'), pool(c)]))]);
+        if (onePool && poolNames[0]) sections.push(rows('Location', row('Pool', poolNames[0])));
+        const only = groups.length === 1 ? groups[0].kind : null, n = changes.length;
+        const past = { booked: 'scheduled', rescheduled: 'rescheduled', modified: 'modified', cancelled: 'cancelled' };
+        return {
+            sections, only, n,
+            look: { booked: 'booked', cancelled: 'cancelled', modified: 'info' }[only] || 'moved',
+            // "2 moved, 1 cancelled"
+            tally: groups.map(({ kind, list }) => `${list.length} ${kind === 'rescheduled' ? 'moved' : kind}`).join(', '),
+            // "rescheduled 2 and cancelled 1 of Amy's lessons"
+            did: only === 'booked' ? `scheduled ${count(n)} for ${who}` : `${sentenceList(groups.map(({ kind, list }) => `${past[kind]} ${list.length}`))} of ${who}'s lessons`,
+            // "2 of Amy's lessons have been rescheduled, and 1 has been cancelled"
+            done: groups.map(({ kind, list }, i) => `${i && i === groups.length - 1 ? 'and ' : ''}${list.length}${i ? '' : ` of ${who}'s lessons`} ${list.length === 1 ? 'has' : 'have'} been ${kind}`).join(', ')
+        };
     };
     const contactRows = (info) => rows('Family', swimmerRow(info), row('Parent', info.lesson.parentName), row('Phone', info.lesson.phone), row('Email', info.lesson.email));
 
@@ -138,35 +157,36 @@ var LessonEmails = (function () {
                 sections: [rows('What changed', ...changeRows(info)), lessonRows('Lesson details now', info, 1)],
                 closing: SEE_YOU
             }),
-            cancelled: (info) => {
-                const { by, slots, who } = info, one = slots.length === 1;
-                const what = one ? `lesson on ${when(slots[0])}` : `${count(slots.length)} listed below`;
-                return {
-                    look: 'cancelled',
-                    subject: one ? `${who}'s ${shortDay(slots[0])} lesson has been cancelled` : `${who}'s ${count(slots.length)} have been cancelled`,
-                    heading: `Your ${one ? 'lesson has' : 'lessons have'} been cancelled`,
-                    message: by === 'coach' ? `Coach Conor cancelled ${who}'s ${what}.` : `${who}'s ${what} ${one ? 'has' : 'have'} been cancelled.`,
-                    sections: [
-                        one ? cancelledRows(info) : box('Cancelled lessons', list(slots), 'plain', true),
-                        by !== 'coach' && box('Cancelled by mistake?', 'You can book again online, or call or text 919-695-1534.', 'note')
-                    ],
-                    button: ['See your other lessons', info.familyPage],
-                    closing: by === 'coach' ? 'If you have any questions, just reply to this email or call or text.' : 'I hope to see you at the pool another time!'
-                };
-            },
-            // Several changes the family made in one visit
+            cancelled: (info) => ({
+                look: 'cancelled',
+                subject: `${info.who}'s ${shortDay(info.slots[0])} lesson has been cancelled`,
+                heading: 'Your lesson has been cancelled',
+                message: `${info.by === 'coach' ? `Coach Conor cancelled ${info.who}'s lesson on ${when(info.slots[0])}` : `${info.who}'s lesson on ${when(info.slots[0])} has been cancelled`}.`,
+                sections: [cancelledRows(info), info.by !== 'coach' && box('Cancelled by mistake?', 'You can book again online, or call or text 919-695-1534.', 'note')],
+                button: ['See your other lessons', info.familyPage],
+                closing: info.by === 'coach' ? 'If you have any questions, just reply to this email or call or text.' : 'I hope to see you at the pool another time!'
+            }),
+            // Several changes made in one visit
             changed: (info) => {
-                const { moved, cancelled, sections, look } = summary(info, 'parent'), { who } = info;
-                const have = (n) => n === 1 ? 'has' : 'have';
-                const what = !cancelled ? 'rescheduled' : !moved ? 'cancelled' : 'changed';
+                const { sections, only, n, look, tally, did, done } = summary(info, 'parent'), { who } = info;
                 return {
                     look,
-                    subject: moved && cancelled ? `${who}'s lessons have been changed: ${moved} moved, ${cancelled} cancelled` : `${moved || cancelled} of ${who}'s lessons have been ${moved ? 'moved' : 'cancelled'}`,
-                    heading: `Your lessons have been ${what}`,
-                    message: moved && cancelled
-                        ? `${moved} of ${who}'s lessons ${have(moved)} been rescheduled, and ${cancelled} ${have(cancelled)} been cancelled.`
-                        : `${moved || cancelled} of ${who}'s lessons have been ${what}.`,
+                    subject: only ? `${n} of ${who}'s lessons have been ${only === 'rescheduled' ? 'moved' : only}` : `${who}'s lessons have been changed: ${tally}`,
+                    heading: only === 'booked' ? 'Your lessons are booked' : `Your lessons have been ${only || 'changed'}`,
+                    message: `${info.by === 'coach' ? `Coach Conor ${did}` : done}.`,
                     sections: [...sections, CHANGES],
+                    closing: SEE_YOU
+                };
+            },
+            // They asked for new times, but someone else had just booked every one of them
+            missed: ({ who, missed }) => {
+                const [{ from, to }] = missed, one = missed.length === 1;
+                return {
+                    look: 'info',
+                    subject: one ? `${who}'s ${shortDay(from)} lesson has not been moved` : `${missed.length} of ${who}'s lessons have not been moved`,
+                    heading: one ? 'Your lesson has not been moved' : 'Your lessons have not been moved',
+                    message: one ? `Someone else booked ${when(to)} just before you, so ${who}'s lesson is still on ${when(from)}.` : `Someone else booked the new times just before you, so these lessons are still at their original times.`,
+                    sections: missed.map((c, i) => rows(i ? '' : one ? 'Your lesson' : 'Your lessons', row('Still booked', when(c.from, true)), row('Not available', when(c.to, true), 'old'))).concat(CHANGES),
                     closing: SEE_YOU
                 };
             },
@@ -205,28 +225,33 @@ var LessonEmails = (function () {
                 sections: [cancelledRows(info), contactRows(info)]
             }),
             changed: (info) => {
-                const { moved, cancelled, sections, look } = summary(info, 'coach'), { who, parent } = info;
+                const { sections, only, n, look, tally, did } = summary(info, 'coach'), { who, parent } = info;
                 return {
                     look,
-                    subject: moved && cancelled ? `Changed: ${who}, ${moved} moved, ${cancelled} cancelled` : `${moved ? 'Moved' : 'Cancelled'}: ${who}, ${count(moved || cancelled)}`,
-                    heading: `Lessons ${!cancelled ? 'rescheduled' : !moved ? 'cancelled' : 'changed'}`,
-                    message: `${parent} ${moved && cancelled ? `rescheduled ${moved} of ${who}'s lessons and cancelled ${cancelled}` : `${moved ? 'rescheduled' : 'cancelled'} ${moved || cancelled} of ${who}'s lessons`}. The old times are open for booking again.`,
+                    subject: only ? `${only === 'rescheduled' ? 'Moved' : 'Cancelled'}: ${who}, ${count(n)}` : `Changed: ${who}, ${tally}`,
+                    heading: `Lessons ${only || 'changed'}`,
+                    message: `${parent} ${did}. The old times are open for booking again.`,
                     sections: [...sections, contactRows(info)]
                 };
             }
         }
     };
 
+    // For a family whose other changes went through: the ones that did not.
+    const missedBox = (missed) => box(missed.length === 1 ? 'One change did not go through' : `${missed.length} changes did not go through`,
+        missed.map(c => `Your lesson on ${when(c.from)} has not been moved, because someone else booked ${when(c.to)} just before you. It is still at its original time.`).join('\n\n')
+        + '\n\nTo choose another time, use the button below.', 'note');
+
     // Turns an email into the fields the EmailJS design expects.
     const compose = (reader, kind, info) => {
         const familyPage = SwimBookings.familyPath(info.familyId);
-        const { look, sections, button, closing, ...text } = write[reader][kind]({ ...info, who: names(info.changes ? info.changes.map(c => c.lesson) : [info.lesson], reader), parent: info.lesson.parentName || 'A parent', familyPage });
+        const { look, sections, button, closing, ...text } = write[reader][kind]({ ...info, who: names((info.changes || (kind === 'missed' && info.missed) || [info]).map(c => c.lesson), reader), parent: info.lesson.parentName || 'A parent', familyPage });
         const [buttonText, page] = button || (reader === 'parent' ? ['See, reschedule or cancel lessons', familyPage] : ['Open the dashboard', '?admin']);
         const greeting = reader === 'parent' ? `Hi ${splitName(info.lesson.parentName).first || 'there'},` : '';
         return {
             ...text, ...LOOKS[look],
             has_greeting: !!greeting, greeting,
-            sections: sections.filter(Boolean),
+            sections: [reader === 'parent' && kind !== 'missed' && info.missed && info.missed.length > 0 && missedBox(info.missed), ...sections].filter(Boolean),
             has_button: true, button_text: buttonText, link_path: page,
             has_closing: !!closing, closing: closing || '',
             footer: reader === 'parent' ? "The button in this email is private to you, so please don't forward it." : 'Sent automatically by swimforlifellc.com.',
@@ -256,12 +281,21 @@ var LessonEmails = (function () {
         const [coach, family] = await Promise.all([attempt(toCoach, 'coach'), attempt(toFamily, 'family')]);
         return { coach, family };
     };
-    // One email for everything a family changed: [{ lesson, from, to }], `to` null if cancelled.
-    const tellChanges = (changes, pools, leaving) => {
-        const [{ lesson, from, to }] = changes;
-        const info = { lesson, familyId: lesson.familyId, pools, leaving };
-        if (changes.length > 1) return tellBoth('changed', { ...info, changes });
-        return to ? tellBoth('rescheduled', { ...info, from, to }) : tellBoth('cancelled', { ...info, slots: [from] });
+    // One email for all of the changes to a family's lessons (see changes.js). `by` is who made
+    // them: a family's changes are also sent to Coach Conor. `missed` is changes that a family
+    // could not make because the time was taken; only the family hears about those. Resolves
+    // like tellBoth.
+    const tellChanges = (changes, pools, by, { missed = [], leaving } = {}) => {
+        const [{ lesson, from, to, before }] = [...changes, ...missed];
+        const info = { lesson, familyId: lesson.familyId, pools, leaving, by, missed, from, to, before, slots: [to || from] };
+        const tell = (kind, extra) => by === 'family' && kind !== 'missed' ? tellBoth(kind, { ...info, ...extra })
+            : toFamily(kind, { ...info, ...extra }).then(() => ({ family: true }), e => { console.error('Email to family failed:', e); return { family: false }; });
+        if (changes.length === 0) return tell('missed');
+        if (changes.length === 1) return tell({ modified: 'updated' }[kindOf(changes[0])] || kindOf(changes[0]));
+        // New lessons that differ only in their time get the full booking confirmation.
+        const alike = changes.every(c => kindOf(c) === 'booked' && !changeRows({ before: lesson, lesson: c.lesson, pools }).length);
+        const byTime = (a, b) => SwimBookings.lessonStart(a.dateKey, a.time) - SwimBookings.lessonStart(b.dateKey, b.time);
+        return alike ? tell('booked', { slots: changes.map(c => c.to).sort(byTime) }) : tell('changed', { changes });
     };
 
     // Whether an edit changed any detail that an email would show.

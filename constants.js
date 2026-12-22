@@ -23,6 +23,14 @@ const Dialog = ({ label, onEscape, style, children }) => {
     };
     return <div className="modal-overlay"><div className="modal" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} ref={ref} style={style} onKeyDown={onKeyDown}>{children}</div></div>;
 };
+// The bar with a Done button, shown at the bottom of the page while changes are waiting.
+const DoneBar = ({ message, busy, disabled, onUndo, onDone }) => (
+    <div className="done-bar" role="region" aria-label="Unfinished changes">
+        <p>{busy || <><strong>{message}</strong> Keep making changes, or click Done.</>}</p>
+        {onUndo && <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={onUndo}>Undo all</button>}
+        <button type="button" className="btn btn-success" disabled={!!busy || disabled} onClick={onDone}>Done</button>
+    </div>
+);
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAYS_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MAX_LESSONS = 4;

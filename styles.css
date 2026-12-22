@@ -156,6 +156,10 @@ footer { background: #0f172a; color: #94a3b8; text-align: center; padding: 2rem;
 .lesson-type-badge { display: inline-block; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.75rem; font-weight: 600; }
 .lesson-type-badge.private { background: #dbeafe; color: #1e40af; }
 .lesson-type-badge.group { background: #d1fae5; color: #059669; }
+.lessons-table tr.unsaved td { background: #fffbeb; }
+.lessons-table tr.unsaved.cancelled td { background: #fef2f2; text-decoration: none; color: #b91c1c; }
+.unsaved-note { color: #92400e; font-size: 0.75rem; font-weight: 700; margin-bottom: 0.35rem; }
+.unsaved-note button { display: block; margin-top: 0.2rem; padding: 0.15rem 0.6rem; background: white; border: 1px solid #1e40af; border-radius: 6px; color: #1e40af; font: inherit; cursor: pointer; }
 .lesson-type-badge.cancelled { background: #fee2e2; color: #dc2626; }
 .no-lessons { text-align: center; padding: 3rem; color: #64748b; }
 .admin-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
@@ -196,7 +200,7 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 /* A family's own lessons */
 .my-lesson { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1rem; padding: 0.75rem 0; border-bottom: 1px solid #e2e8f0; font-size: 0.9rem; }
 .my-lesson:last-child { border-bottom: none; }
-.my-lesson-when { color: #1e293b; font-weight: 600; }
+.my-lesson-when { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.6rem; color: #1e293b; font-weight: 600; }
 .my-lesson-who, .my-lesson-late { color: #475569; font-size: 0.85rem; }
 .my-lesson-late a { color: #1e40af; font-weight: 600; }
 .my-lesson-actions { display: flex; gap: 0.5rem; }
@@ -222,7 +226,7 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 .lessons-page main { max-width: 720px; margin: 0 auto; padding: 2rem 1.25rem 3rem; line-height: 1.6; }
 .lessons-page main p a { color: #1e40af; font-weight: 600; }
 .lessons-intro { color: #475569; }
-.my-lessons { background: white; border: 1px solid #dbe4ee; border-radius: 12px; padding: 0.5rem 1.25rem; margin-top: 1rem; }
+.my-lessons { background: white; border: 1px solid #dbe4ee; border-radius: 12px; padding: 0 1.25rem; margin-top: 1rem; overflow: hidden; }
 .my-lesson-result { margin-bottom: 1rem; }
 .lessons-book { display: inline-block; margin-top: 1.5rem; text-decoration: none; text-align: center; }
 .lessons-forget { display: block; margin-top: 1.25rem; padding: 0.5rem 0; background: none; border: none; color: #475569; text-decoration: underline; font: inherit; font-size: 0.875rem; cursor: pointer; }
@@ -238,9 +242,32 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 .move-choice { margin: 1rem 0; line-height: 1.6; }
 .move-choice s { color: #64748b; }
 
-/* Changes on the lessons page that haven't been emailed yet */
+/* Lessons that were cancelled or moved, or will be when the family clicks Done */
+.my-lesson.is-cancelled, .my-lesson.is-moved { margin: 0 -1.25rem; padding-left: 1rem; padding-right: 1.25rem; border-left: 0.25rem solid #b91c1c; background: #fef2f2; }
+.my-lesson.is-cancelled .my-lesson-when, .my-lesson.is-cancelled .my-lesson-who { color: #b91c1c; }
+.my-lesson.is-moved { border-left-color: #5b21b6; background: #f5f3ff; }
+.my-lesson-tag { padding: 0.1rem 0.6rem; border-radius: 999px; background: #b91c1c; color: white; font-size: 0.75rem; font-weight: 600; }
+.is-moved .my-lesson-tag { background: #5b21b6; }
+
+/* The bar with a Done button, on the lessons page and dashboard */
 .lessons-page { display: flex; flex-direction: column; }
 .lessons-page main { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
-.unsent-changes { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 1.25rem; padding: 0.9rem 1.25rem; background: white; border-top: 1px solid #cbd5e1; box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.1); line-height: 1.45; }
-.unsent-changes p { max-width: 30rem; margin: 0; }
-.unsent-changes .btn { flex: 0 0 auto; width: auto; padding-left: 1.75rem; padding-right: 1.75rem; }
+.done-bar { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 1.25rem; padding: 0.9rem 1.25rem; background: white; border-top: 1px solid #cbd5e1; box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.1); line-height: 1.45; }
+.done-bar p { max-width: 30rem; margin: 0; }
+.done-bar .btn { flex: 0 0 auto; width: auto; padding-left: 1.75rem; padding-right: 1.75rem; }
+.admin-changes .done-bar { max-width: 40rem; margin: 1rem auto 0; border: 1px solid #cbd5e1; border-radius: 12px; }
+.admin-changes { position: sticky; bottom: 1rem; }
+.my-lesson-taken { color: #b91c1c; font-size: 0.85rem; font-weight: 600; }
+.my-lesson-problem { background: #fef2f2; color: #991b1b; }
+
+/* The dashboard on a phone: wide tables scroll by themselves, not the whole page, so the Done
+   bar stays in view. */
+@media (max-width: 1100px) {
+    .admin-panel .lessons-table { display: block; overflow-x: auto; }
+    .admin-btn-group { flex-wrap: wrap; }
+}
+@media (max-width: 600px) {
+    .admin-changes .done-bar { flex-wrap: wrap; gap: 0.6rem; padding: 0.75rem; }
+    .admin-changes .done-bar p { flex: 1 0 100%; }
+    .admin-changes .done-bar .btn { flex: 1; padding: 0.7rem; }
+}

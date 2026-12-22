@@ -172,6 +172,12 @@ var SwimBookings = (function () {
         }
     };
 
+    // Which of these slots ({ dateKey, time }) are booked right now, according to the server.
+    const findTaken = async (db, slots) => {
+        const docs = await Promise.all(slots.map(s => slotRef(db, slotId(s.dateKey, s.time)).get({ source: 'server' })));
+        return slots.filter((s, i) => docs[i].exists);
+    };
+
     // ---- Admin changes ----------------------------------------------------------------
     const flatten = ({ booked, cancelled }) => {
         const byId = new Map(), slots = new Map();
@@ -197,33 +203,86 @@ var SwimBookings = (function () {
         return result;
     };
 
-    // Saves only what differs between two { booked, cancelled } states, so a booking that
-    // came in while the admin was working is never overwritten or removed.
-    const saveChanges = async (db, before, after) => {
-        const prev = flatten(before), next = flatten(after);
-        const taking = [...next.slots].filter(([id]) => !prev.slots.has(id));
-        const freeing = [...prev.slots.keys()].filter(id => !next.slots.has(id));
-        const writes = [];
-        taking.forEach(([, s]) => writes.push(w => takeSlot(db, w, s.dateKey, s.time, s.familyId, s.bookingId)));
-        freeing.forEach(id => writes.push(w => freeSlot(db, w, id)));
-        next.slots.forEach((s, id) => {
-            const old = prev.slots.get(id);
-            if (old && old.bookingId !== s.bookingId) writes.push(w => setOwner(db, w, id, s.familyId, s.bookingId));
-        });
-        prev.byId.forEach((l, id) => { if (!next.byId.has(id)) writes.push(w => w.delete(bookingRef(db, l.familyId, id))); });
-        next.byId.forEach((l, id) => {
-            const old = prev.byId.get(id);
-            if (!old || JSON.stringify(old.data) !== JSON.stringify(l.data)) writes.push(w => w.set(bookingRef(db, l.familyId, id), l.data));
-        });
-        if (!writes.length) return;
-        await db.runTransaction(async tx => {
-            const found = await Promise.all(taking.map(([id]) => tx.get(slotRef(db, id))));
-            const taken = found.filter(d => d.exists).map(d => d.data());
-            if (taken.length) throw new SlotTakenError(taken);
-            writes.slice(0, MAX_WRITES).forEach(write => write(tx));
-        });
-        await commitInBatches(db, writes.slice(MAX_WRITES));
+    // The admin's changes are collected in a draft and saved together by saveDraft. A draft is a
+    // Map of lesson id -> { familyId, before, after, ...extra }, where `before` and `after` are
+    // the lesson as stored; null before if it is new, null after if it is being removed.
+    const stable = (value) => JSON.stringify(value, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+    const same = (a, b) => stable(a) === stable(b);
+    const activeSlot = (data) => (data && !data.cancelled ? slotId(data.dateKey, data.time) : null);
+
+    // The schedule with a draft's changes in it.
+    const applyDraft = (schedule, draft) => {
+        if (draft.size === 0) return schedule;
+        const { byId } = flatten(schedule);
+        draft.forEach(({ familyId, after }, id) => { after ? byId.set(id, { familyId, data: after }) : byId.delete(id); });
+        return indexLessons([...byId].map(([id, l]) => ({ ...l.data, id, familyId: l.familyId })));
     };
+
+    // Adds to a draft whatever differs between two { booked, cancelled } states. `extra` is kept
+    // with each changed lesson. Returns the new draft, or throws SlotTakenError if a change
+    // puts two lessons at the same time.
+    const addToDraft = (draft, before, after, extra) => {
+        const prev = flatten(before).byId, next = flatten(after).byId, result = new Map(draft);
+        const holders = {};
+        next.forEach((l, id) => { const s = activeSlot(l.data); if (s) (holders[s] = holders[s] || []).push(id); });
+        new Set([...prev.keys(), ...next.keys()]).forEach(id => {
+            const was = prev.get(id), is = next.get(id);
+            if (was && is && same(was.data, is.data)) return;
+            // A cancelled lesson whose time is used again only drops out of sight.
+            if (!is && was.data.cancelled && holders[slotId(was.data.dateKey, was.data.time)]) return;
+            const slot = is && activeSlot(is.data);
+            if (slot && holders[slot].length > 1) throw new SlotTakenError([is.data]);
+            const earlier = draft.get(id);
+            const change = { ...earlier, ...extra, familyId: (is || was).familyId, before: earlier ? earlier.before : was ? was.data : null, after: is ? is.data : null, taken: false };
+            // Nothing to save if it is back as it was, or was added and then cancelled
+            const pointless = same(change.before, change.after) || (!change.before && change.after.cancelled);
+            pointless ? result.delete(id) : result.set(id, change);
+        });
+        return result;
+    };
+
+    // Saves a draft, and `settings` ({ [swimLessons document]: data }) with it, all at once.
+    // Lessons that can't be saved are left out, and everything else still goes through.
+    // Resolves to lists of ids:
+    //   saved    now stored
+    //   taken    the new time has just been booked by someone else
+    //   changed  the family has changed the lesson since, so nothing was overwritten
+    const saveDraft = (db, draft, settings) => db.runTransaction(async tx => {
+        const lessons = [...draft].map(([id, l]) => ({ id, ...l, from: activeSlot(l.before), to: activeSlot(l.after) }));
+        const wanted = [...new Set(lessons.map(l => l.to).filter(Boolean))];
+        const [stored, slots] = await Promise.all([
+            Promise.all(lessons.map(l => tx.get(bookingRef(db, l.familyId, l.id)))),
+            Promise.all(wanted.map(id => tx.get(slotRef(db, id))))
+        ]);
+        const isTaken = new Set(wanted.filter((id, i) => slots[i].exists));
+        const saved = [], changed = [], taken = [];
+        let going = [];
+        lessons.forEach((l, i) => {
+            const data = stored[i].exists ? storedLesson(stored[i].data(), stored[i].data().dateKey, !!stored[i].data().cancelled) : null;
+            if (data && !data.cancelled) delete data.cancelledBy;
+            if (same(data, l.after)) saved.push(l.id); // an earlier try worked after all
+            else if (same(data, l.before)) going.push(l);
+            else changed.push(l.id);
+        });
+        // A time is free if nobody has it or its lesson is leaving in this same save. Leaving a
+        // lesson out means it stays put, which can block another, so repeat until nothing changes.
+        for (;;) {
+            const blocked = going.filter(l => l.to && l.to !== l.from && isTaken.has(l.to) && !going.some(o => o.from === l.to));
+            if (blocked.length === 0) break;
+            taken.push(...blocked.map(l => l.id));
+            going = going.filter(l => !blocked.includes(l));
+        }
+        const newSlots = new Set(going.map(l => l.to));
+        const writes = Object.entries(settings).map(([name, data]) => w => w.set(db.collection('swimLessons').doc(name), data));
+        going.forEach(l => {
+            if (l.from && !newSlots.has(l.from)) writes.push(w => freeSlot(db, w, l.from));
+            if (l.to && l.to !== l.from) writes.push(w => isTaken.has(l.to) ? setOwner(db, w, l.to, l.familyId, l.id) : takeSlot(db, w, l.after.dateKey, l.after.time, l.familyId, l.id));
+            writes.push(w => l.after ? w.set(bookingRef(db, l.familyId, l.id), l.after) : w.delete(bookingRef(db, l.familyId, l.id)));
+            saved.push(l.id);
+        });
+        writes.slice(0, MAX_WRITES).forEach(write => write(tx));
+        return { saved, taken, changed, rest: writes.slice(MAX_WRITES) };
+    }).then(async ({ rest, ...result }) => { await commitInBatches(db, rest); return result; });
 
     const commitInBatches = async (db, writes) => {
         for (let i = 0; i < writes.length; i += MAX_WRITES) {
@@ -296,6 +355,6 @@ var SwimBookings = (function () {
     return {
         SlotTakenError, newFamilyId, rememberedFamilies, rememberFamily, forgetFamilies, familyPath, familyFromLink,
         indexLessons, watchSlots, watchAllLessons, watchFamily, createBookings,
-        lessonStart, isUpcoming, canChangeOnline, changeLesson, addMissingOwners, withIds, saveChanges, deleteAll, getBackup, moveOldBookings
+        lessonStart, isUpcoming, canChangeOnline, changeLesson, findTaken, addMissingOwners, withIds, applyDraft, addToDraft, saveDraft, same, deleteAll, getBackup, moveOldBookings
     };
 })();

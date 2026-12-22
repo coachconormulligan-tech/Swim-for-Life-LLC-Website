@@ -284,6 +284,11 @@
             const taken = getActiveLessons(`${year}-${month}-${day}`).map(l => l.time);
             return getLessonTimesForDate(year, month, day, poolId).filter(t => !taken.includes(t)).slice(0, 2);
         };
+        // How full a day is, for drawing it on a calendar.
+        const getDaySlots = (year, month, day, poolId) => {
+            const times = getLessonTimesForDate(year, month, day, poolId);
+            return { blocked: isDateBlocked(year, month, day, poolId), total: times.length, booked: getActiveLessons(`${year}-${month}-${day}`).filter(l => times.includes(l.time)).length };
+        };
         const savePaid = async (paid) => {
             if (!db) return;
             try { await db.collection('swimLessons').doc('paid').set({ data: Array.from(paid) }); }
@@ -783,7 +788,8 @@
                 time: lesson.time,
                 newDateKey: lesson.dateKey,
                 poolId: lesson.poolId || '',
-                emailConfirmation: false
+                // On by default, except for a lesson that has already happened or has no address
+                emailConfirmation: !!lesson.email && !lesson.isCancelled && SwimBookings.isUpcoming(lesson.dateKey, lesson.time)
             });
         };
 
@@ -850,7 +856,9 @@
             if (editLessonData.emailConfirmation && updatedLesson.email) {
                 const from = { dateKey: oldDateKey, time: oldTime }, to = { dateKey: newDateKey, time: newTime };
                 const moved = oldDateKey !== newDateKey || oldTime !== newTime;
-                emailFamily(moved ? 'rescheduled' : 'updated', { lesson: updatedLesson, familyId: updatedLesson.familyId, from, to, slots: [to] });
+                if (moved || LessonEmails.detailsChanged(editingLesson, updatedLesson, pools)) {
+                    emailFamily(moved ? 'rescheduled' : 'updated', { lesson: updatedLesson, before: editingLesson, familyId: updatedLesson.familyId, from, to, slots: [to] });
+                }
             }
             setEditingLesson(null);
             setEditLessonData({});
@@ -2785,7 +2793,7 @@ END:VEVENT
         if (showLessonsPage) {
             const state = familyIds.length === 0 ? 'none' : familyLoadError ? 'error'
                 : familyIds.some(id => !familyDocs[id]) || scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? 'loading' : 'ready';
-            return <LessonsPage {...{familySchedule, state, pools, changeLesson, getOpenTimes, forgetFamily}} canChange={scheduleState === 'ready' && bookingOpen === true} />;
+            return <LessonsPage {...{familySchedule, state, pools, changeLesson, getOpenTimes, getDaySlots, forgetFamily}} canChange={scheduleState === 'ready' && bookingOpen === true} />;
         }
 
         return (

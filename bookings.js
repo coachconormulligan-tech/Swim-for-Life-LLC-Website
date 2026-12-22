@@ -137,6 +137,7 @@ var SwimBookings = (function () {
         const [h, min] = clock.split(':').map(Number);
         return Date.UTC(y, m, d, h % 12 + (half === 'PM' ? 12 : 0) + 4, min);
     };
+    const isUpcoming = (dateKey, time) => lessonStart(dateKey, time) > Date.now();
     const canChangeOnline = (dateKey, time) => lessonStart(dateKey, time) > Date.now() + 24 * 60 * 60 * 1000;
 
     // A family moving or cancelling its own lesson. The old time is freed in the same save.
@@ -295,6 +296,6 @@ var SwimBookings = (function () {
     return {
         SlotTakenError, newFamilyId, rememberedFamilies, rememberFamily, forgetFamilies, familyPath, familyFromLink,
         indexLessons, watchSlots, watchAllLessons, watchFamily, createBookings,
-        canChangeOnline, changeLesson, addMissingOwners, withIds, saveChanges, deleteAll, getBackup, moveOldBookings
+        isUpcoming, canChangeOnline, changeLesson, addMissingOwners, withIds, saveChanges, deleteAll, getBackup, moveOldBookings
     };
 })();

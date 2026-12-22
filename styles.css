@@ -226,3 +226,14 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 .my-lesson-result { margin-bottom: 1rem; }
 .lessons-book { display: inline-block; margin-top: 1.5rem; text-decoration: none; text-align: center; }
 .lessons-forget { display: block; margin-top: 1.25rem; padding: 0.5rem 0; background: none; border: none; color: #475569; text-decoration: underline; font: inherit; font-size: 0.875rem; cursor: pointer; }
+
+/* Choosing a new day for a lesson */
+.move-calendar .calendar-header { margin-bottom: 0.75rem; }
+.move-calendar .calendar-header h3 { font-size: 1.25rem; }
+.move-calendar .nav-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.move-calendar .day-cell { min-height: 58px; padding: 5px; border-radius: 8px; }
+.move-calendar .day-cell.full { background: #f8fafc; cursor: not-allowed; }
+.move-calendar .legend { margin-top: 0.75rem; gap: 0.5rem 1.25rem; }
+.current-lesson { border: 2px dashed #b45309 !important; }
+.move-choice { margin: 1rem 0; line-height: 1.6; }
+.move-choice s { color: #64748b; }

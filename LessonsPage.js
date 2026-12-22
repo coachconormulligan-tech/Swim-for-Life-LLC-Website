@@ -2,8 +2,51 @@
 // reached from the private link in emails and isn't advertised on the main site.
     const dayLabel = (dateKey) => { const [y, m, d] = dateKey.split('-').map(Number); return new Date(y, m, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }); };
 
+    // A month calendar for choosing a lesson's new day, drawn like the booking calendar.
+    const MoveCalendar = ({ openDays, getDaySlots, poolId, current, selected, onSelect, disabled }) => {
+        const monthOf = (key) => { const [y, m] = key.split('-').map(Number); return y * 12 + m; };
+        const now = new Date();
+        const firstMonth = now.getFullYear() * 12 + now.getMonth(), lastMonth = monthOf(openDays[openDays.length - 1]);
+        // Open on the lesson's own month, or the closest one with an open day.
+        const [shown, setShown] = useState(() => openDays.map(monthOf).reduce((best, m) => Math.abs(m - monthOf(current)) < Math.abs(best - monthOf(current)) ? m : best));
+        const year = Math.floor(shown / 12), month = shown % 12;
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        return (
+            <div className="move-calendar">
+                <div className="calendar-header">
+                    <button type="button" className="nav-btn" aria-label="Previous month" disabled={disabled || shown <= firstMonth} onClick={() => setShown(shown - 1)}><ChevronLeft /></button>
+                    <h3 aria-live="polite">{new Date(year, month).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h3>
+                    <button type="button" className="nav-btn" aria-label="Next month" disabled={disabled || shown >= lastMonth} onClick={() => setShown(shown + 1)}><ChevronRight /></button>
+                </div>
+                <div className="weekdays">{DAYS.map(d => <div key={d} className="weekday">{d}</div>)}</div>
+                <div className="days-grid">
+                    {[...Array(new Date(year, month, 1).getDay())].map((_, i) => <div key={`e-${i}`} className="day-cell empty" />)}
+                    {[...Array(new Date(year, month + 1, 0).getDate())].map((_, i) => {
+                        const day = i + 1, key = `${year}-${month}-${day}`, date = new Date(year, month, day);
+                        const isPast = date < today, isToday = date.getTime() === today.getTime(), isCurrent = key === current;
+                        const { blocked, total, booked } = getDaySlots(year, month, day, poolId);
+                        const open = openDays.includes(key), showBars = !isPast && !isToday && !blocked;
+                        const className = ['day-cell', isPast ? 'past' : isToday ? 'today' : blocked ? 'blocked' : !open && 'full', isCurrent && 'current-lesson', key === selected && 'selected'].filter(Boolean).join(' ');
+                        const status = isPast ? 'past' : open ? 'times available' : showBars ? 'fully booked' : 'unavailable';
+                        return (
+                            <button type="button" key={key} className={className} disabled={disabled || !open} aria-pressed={key === selected} aria-label={`${dayLabel(key)}, ${status}${isCurrent ? ', your current lesson' : ''}`} onClick={() => onSelect(key)}>
+                                <div className="day-number">{day}</div>
+                                {showBars && <div className="slots-container">{[...Array(Math.min(booked + 1, total))].map((_, j) => <div key={j} className={`slot-bar ${j < booked ? 'booked' : 'available'}`} />)}</div>}
+                            </button>
+                        );
+                    })}
+                </div>
+                <div className="legend">
+                    <div className="legend-item"><div className="legend-bar" style={{background: '#cbd5e1'}}></div><span>Booked</span></div>
+                    <div className="legend-item"><div className="legend-bar" style={{background: '#93c5fd'}}></div><span>Available</span></div>
+                    <div className="legend-item"><div className="legend-box current-lesson"></div><span>Current lesson</span></div>
+                </div>
+            </div>
+        );
+    };
+
     // Lets a family move one of its lessons to an open time, or confirm cancelling it.
-    const ChangeLessonDialog = ({ changing, getOpenTimes, finishChange, onClose }) => {
+    const ChangeLessonDialog = ({ changing, getOpenTimes, getDaySlots, finishChange, onClose }) => {
         const { action, item } = changing;
         const isMove = action === 'move';
         const [dateKey, setDateKey] = useState('');
@@ -38,14 +81,19 @@
         };
 
         return (
-            <Dialog label={isMove ? 'Reschedule lesson' : 'Cancel lesson'} onEscape={() => { if (!isSaving) onClose(); }}>
+            <Dialog label={isMove ? 'Reschedule lesson' : 'Cancel lesson'} onEscape={() => { if (!isSaving) onClose(); }} style={isMove ? {maxWidth: '620px', padding: 'clamp(1rem, 4vw, 2rem)'} : undefined}>
                 <h4 className={isMove ? '' : 'danger'}>{isMove ? 'Reschedule lesson' : 'Cancel this lesson?'}</h4>
                 <p style={{marginBottom: '1rem', lineHeight: 1.5}}><strong>{item.swimmerNames}</strong><br/>{dayLabel(item.dateKey)} at {item.time}{item.poolName && <><br/>{item.poolName}</>}</p>
                 {isMove && openDays.length === 0 && <p>There are no other open times right now. Please call or text 919-695-1534.</p>}
                 {isMove && openDays.length > 0 && (
                     <>
-                        <div className="form-group"><label htmlFor="move-day">New day</label><select id="move-day" className="form-select" value={dateKey} disabled={isSaving} onChange={(e) => { setDateKey(e.target.value); setTime(e.target.value ? openTimes(e.target.value)[0] : ''); }}><option value="">Choose a day</option>{openDays.map(k => <option key={k} value={k}>{dayLabel(k)}</option>)}</select></div>
-                        <div className="form-group"><label htmlFor="move-time">New time</label><select id="move-time" className="form-select" value={chosenTime} disabled={!dateKey || isSaving} onChange={(e) => setTime(e.target.value)}>{!chosenTime && <option value="">{dateKey ? 'Choose a time' : 'Choose a day first'}</option>}{times.map(t => <option key={t} value={t}>{t}</option>)}</select></div>
+                        <MoveCalendar {...{openDays, getDaySlots}} poolId={item.poolId || null} current={item.dateKey} selected={dateKey} disabled={isSaving} onSelect={(key) => { setDateKey(key); setTime(openTimes(key)[0]); }} />
+                        <div className="move-choice" role="status">
+                            {!dateKey ? <p>Choose a day with an available time.</p>
+                                : !chosenTime ? <p>That time was just taken. Please choose another.</p>
+                                : <p><s>{dayLabel(item.dateKey)} at {item.time}</s><br/><strong>{dayLabel(dateKey)} at {chosenTime}</strong></p>}
+                        </div>
+                        {dateKey && times.length > 0 && <div className="form-group"><label htmlFor="move-time">New time</label><select id="move-time" className="form-select" value={chosenTime} disabled={isSaving} onChange={(e) => setTime(e.target.value)}>{!chosenTime && <option value="">Choose a time</option>}{times.map(t => <option key={t} value={t}>{t}</option>)}</select></div>}
                     </>
                 )}
                 {error && <p className="booking-error" role="alert" style={{marginBottom: 0}}>{error}</p>}
@@ -57,7 +105,7 @@
         );
     };
 
-    const LessonsPage = ({ familySchedule, state, canChange, pools, changeLesson, getOpenTimes, forgetFamily }) => {
+    const LessonsPage = ({ familySchedule, state, canChange, pools, changeLesson, getOpenTimes, getDaySlots, forgetFamily }) => {
         const [changing, setChanging] = useState(null); // { action: 'move' or 'cancel', item }
         const [changeResult, setChangeResult] = useState('');
         const lessons = getUpcomingLessons(familySchedule.booked, familySchedule.cancelled, pools);
@@ -70,8 +118,8 @@
             await changeLesson({ ...item.lesson, ...from }, to);
             setChanging(null);
             const done = action === 'move'
-                ? `Moved to ${dayLabel(to.dateKey)} at ${to.time}.`
-                : `The lesson on ${dayLabel(from.dateKey)} at ${from.time} is cancelled.`;
+                ? `${item.swimmerNames}'s lesson on ${dayLabel(from.dateKey)} at ${from.time} has been moved to ${dayLabel(to.dateKey)} at ${to.time}.`
+                : `${item.swimmerNames}'s lesson on ${dayLabel(from.dateKey)} at ${from.time} has been cancelled.`;
             setChangeResult(done);
             const sent = await LessonEmails.tellBoth(action === 'move' ? 'rescheduled' : 'cancelled', { lesson: item.lesson, familyId: item.lesson.familyId, from, to, slots: [from], pools });
             setChangeResult(`${done} ${sent ? "We've emailed you a confirmation." : 'The change is saved, but the confirmation email could not be sent.'}`);
@@ -110,7 +158,7 @@
                     <a className="btn btn-primary lessons-book" href={homePage}>Book more lessons</a>
                     {state === 'ready' && <button type="button" className="lessons-forget" onClick={() => { setChangeResult(''); forgetFamily(); }}>Shared computer? Remove my details from this device</button>}
                 </main>
-                {changing && <ChangeLessonDialog {...{changing, getOpenTimes, finishChange}} onClose={() => setChanging(null)} />}
+                {changing && <ChangeLessonDialog {...{changing, getOpenTimes, getDaySlots, finishChange}} onClose={() => setChanging(null)} />}
             </div>
         );
     };

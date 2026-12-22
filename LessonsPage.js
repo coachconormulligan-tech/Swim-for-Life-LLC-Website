@@ -93,11 +93,9 @@
         const [busy, setBusy] = useState('');
         const [notice, setNotice] = useState(null);       // { text, problem }
         const sameSlot = (a, b) => !!a && !!b && a.dateKey === b.dateKey && a.time === b.time;
-        // Cancelled lessons stay in the list, marked, until their day has passed.
-        const lessons = getUpcomingLessons(familySchedule.booked, null, pools).map(l => {
-            const { id } = l.lesson, isCancelled = familySchedule.cancelled.has(`${l.dateKey}-${l.time}`);
-            const isPicked = !isCancelled && id in picks;
-            return { ...l, id, isCancelled, isPicked, pick: isPicked ? picks[id] : undefined, was: movedFrom[id] };
+        const lessons = getUpcomingLessons(familySchedule.booked, familySchedule.cancelled, pools).map(l => {
+            const { id } = l.lesson, isPicked = id in picks;
+            return { ...l, id, isPicked, pick: isPicked ? picks[id] : undefined, was: movedFrom[id] };
         });
         const picked = lessons.filter(l => l.isPicked);
         const homePage = window.location.pathname;
@@ -164,10 +162,10 @@
         };
 
         const renderLesson = (l) => {
-            const { id, isCancelled, isPicked, pick: to, was } = l;
+            const { id, isPicked, pick: to, was } = l;
             const label = `${dayLabel(l.dateKey)} at ${l.time}`;
-            const cancelling = isCancelled || (isPicked && !to), old = to ? l : was;
-            const tag = isCancelled ? 'Cancelled' : isPicked ? (to ? 'New time' : 'To be cancelled') : was && 'Rescheduled';
+            const cancelling = isPicked && !to, old = to ? l : was;
+            const tag = isPicked ? (to ? 'New time' : 'To be cancelled') : was && 'Rescheduled';
             return (
                 <div key={id} className={`my-lesson ${cancelling ? 'is-cancelled' : to || was ? 'is-moved' : ''}`}>
                     <div>
@@ -177,7 +175,7 @@
                         {l.poolName && <div className="my-lesson-who">{l.poolName}{l.poolAddress && `, ${l.poolAddress}`}</div>}
                         {isTaken(id, to) && <div className="my-lesson-taken">Someone else has booked this time. Please choose another.</div>}
                     </div>
-                    {canChange && !isCancelled && (SwimBookings.canChangeOnline(l.dateKey, l.time) ? (
+                    {canChange && (SwimBookings.canChangeOnline(l.dateKey, l.time) ? (
                         <div className="my-lesson-actions">
                             {(!isPicked || to) && <button type="button" disabled={!!busy} aria-label={`Reschedule ${label}`} onClick={() => setMoving(l)}>{to ? 'Change time' : 'Reschedule'}</button>}
                             {isPicked
@@ -197,7 +195,7 @@
                     {state === 'loading' && <p>Loading your lessons…</p>}
                     {state === 'error' && <p role="alert">Your lessons could not be loaded. Please check your connection and refresh, or call or text <a href="tel:+19196951534">919-695-1534</a>.</p>}
                     {state === 'none' && <p>To see your lessons, open the private link in your latest email from Swim for Life. If you can't find it, call or text <a href="tel:+19196951534">919-695-1534</a> and Coach Conor will send you a new one.</p>}
-                    {state === 'ready' && lessons.every(l => l.isCancelled) && <p>You have no upcoming lessons.</p>}
+                    {state === 'ready' && lessons.length === 0 && <p>You have no upcoming lessons.</p>}
                     {state === 'ready' && lessons.length > 0 && <>
                         <p className="lessons-intro">{canChange ? 'You can reschedule or cancel up to 24 hours before a lesson. Nothing changes until you click Done.' : 'Lessons can\'t be changed online right now. To make a change, call or text 919-695-1534.'}</p>
                         <div className="my-lessons">{lessons.map(renderLesson)}</div>

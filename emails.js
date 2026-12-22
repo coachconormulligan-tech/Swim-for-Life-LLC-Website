@@ -119,7 +119,7 @@ var LessonEmails = (function () {
             done: groups.map(({ kind, list }, i) => `${i && i === groups.length - 1 ? 'and ' : ''}${list.length}${i ? '' : ` of ${who}'s lessons`} ${list.length === 1 ? 'has' : 'have'} been ${kind}`).join(', ')
         };
     };
-    const contactRows = (info) => rows('Family', swimmerRow(info), row('Parent', info.lesson.parentName), row('Phone', info.lesson.phone), row('Email', info.lesson.email));
+    const contactRows = (info) => rows('Family', swimmerRow(info), row('Parent', info.lesson.parentName), row('Phone', info.lesson.phone), row('Email', info.lesson.email), row('Other adult', secondAdultText(info.lesson)));
 
     const BRING = box('What to bring', 'Swimsuit, goggles and a towel.\nPayment is by cash, check or Zelle.', 'good');
     const CHANGES = box('Need to change a lesson?', 'You can reschedule or cancel online up to 24 hours before it starts. After that, please call or text 919-695-1534.', 'note');

@@ -4,6 +4,8 @@
 //   swimSlotOwners/{dateKey_time}               private. Which booking holds that slot, so the rules
 //                                               can let a family free its own slots and no others.
 //   swimFamilies/{familyId}/swimBookings/{id}   private. One document per lesson.
+//   swimFamilies/{familyId}                     private. { linked: [familyId] }, only when Coach Conor
+//                                               has connected this private page to others.
 //
 // familyId is a long random string that acts like a password: whoever has it can read that
 // family's lessons. It is kept on the parent's device and sent in their confirmation email.
@@ -99,6 +101,33 @@ var SwimBookings = (function () {
         db.collectionGroup(BOOKINGS).onSnapshot(snap => onData(indexLessons(fromSnapshot(snap))), onError);
     const watchFamily = (db, familyId, onData, onError) =>
         db.collection(FAMILIES).doc(familyId).collection(BOOKINGS).onSnapshot(snap => onData(fromSnapshot(snap)), onError);
+    // ---- Connected private pages. Links are { familyId: [the other familyIds it shows] }.
+    const linkedIn = (doc) => (doc.exists && doc.data().linked) || [];
+    const watchLinks = (db, familyId, onData, onError) =>
+        db.collection(FAMILIES).doc(familyId).onSnapshot(doc => onData(linkedIn(doc)), onError);
+    const watchAllLinks = (db, onData, onError) =>
+        db.collection(FAMILIES).onSnapshot(snap => onData(Object.fromEntries(snap.docs.map(d => [d.id, d.data().linked || []]))), onError);
+    // The links with some pages disconnected from everything, then `group` connected together.
+    const relink = (links, remove, group) => {
+        const gone = new Set([...remove, ...group]), next = {};
+        Object.entries(links).forEach(([id, others]) => {
+            const left = others.filter(x => !gone.has(x));
+            if (!gone.has(id) && left.length) next[id] = left;
+        });
+        if (group.length > 1) group.forEach(id => { next[id] = group.filter(x => x !== id); });
+        return next;
+    };
+    // Saves Coach Conor's family marks and the links that go with them, all or nothing.
+    const saveFamilies = async (db, marks, before, after) => {
+        const batch = db.batch();
+        batch.set(db.collection('swimLessons').doc('families'), { data: marks });
+        new Set([...Object.keys(before), ...Object.keys(after)]).forEach(id => {
+            if (same(before[id], after[id])) return;
+            const ref = db.collection(FAMILIES).doc(id);
+            after[id] ? batch.set(ref, { linked: after[id] }) : batch.delete(ref);
+        });
+        await batch.commit();
+    };
 
     // ---- Customer bookings ------------------------------------------------------------
     // Books every entry or none of them. Resolves only once the server has saved them.
@@ -296,8 +325,8 @@ var SwimBookings = (function () {
     };
 
     const deleteAll = async (db) => {
-        const [slots, owners, lessons] = await Promise.all([db.collection(SLOTS).get(), db.collection(OWNERS).get(), db.collectionGroup(BOOKINGS).get()]);
-        await commitInBatches(db, [...slots.docs, ...owners.docs, ...lessons.docs].map(d => w => w.delete(d.ref)));
+        const [slots, owners, lessons, links] = await Promise.all([db.collection(SLOTS).get(), db.collection(OWNERS).get(), db.collectionGroup(BOOKINGS).get(), db.collection(FAMILIES).get()]);
+        await commitInBatches(db, [...slots.docs, ...owners.docs, ...lessons.docs, ...links.docs].map(d => w => w.delete(d.ref)));
     };
 
     // Lessons booked before online changes existed have no owner record; add any missing ones
@@ -312,10 +341,10 @@ var SwimBookings = (function () {
 
     // ---- Backup and one-time move -----------------------------------------------------
     const getBackup = async (db) => {
-        const [docs, lessons] = await Promise.all([db.collection('swimLessons').get({ source: 'server' }), db.collectionGroup(BOOKINGS).get({ source: 'server' })]);
+        const [docs, lessons, links] = await Promise.all([db.collection('swimLessons').get({ source: 'server' }), db.collectionGroup(BOOKINGS).get({ source: 'server' }), db.collection(FAMILIES).get({ source: 'server' })]);
         const settings = {};
         docs.docs.forEach(d => { settings[d.id] = d.data(); });
-        return { savedAt: new Date().toISOString(), swimLessons: settings, bookings: fromSnapshot(lessons) };
+        return { savedAt: new Date().toISOString(), swimLessons: settings, bookings: fromSnapshot(lessons), familyLinks: Object.fromEntries(links.docs.map(d => [d.id, d.data().linked || []])) };
     };
 
     // Copies bookings out of the old all-in-one `lessons` document, then opens online booking.
@@ -357,7 +386,7 @@ var SwimBookings = (function () {
 
     return {
         SlotTakenError, newFamilyId, rememberedFamilies, rememberFamily, forgetFamilies, familyPath, familyFromLink,
-        indexLessons, watchSlots, watchAllLessons, watchFamily, createBookings,
+        indexLessons, watchSlots, watchAllLessons, watchFamily, watchLinks, watchAllLinks, relink, saveFamilies, createBookings,
         lessonStart, isUpcoming, canChangeOnline, changeLesson, findTaken, addMissingOwners, withIds, applyDraft, addToDraft, saveDraft, same, deleteAll, getBackup, moveOldBookings
     };
 })();

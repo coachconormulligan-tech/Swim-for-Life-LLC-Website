@@ -214,6 +214,8 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 .family-change { color: #92400e; font-size: 0.75rem; font-weight: 600; margin-bottom: 0.25rem; }
 
 /* First and last name side by side, stacked on phones */
+.add-adult { background: none; border: none; padding: 0.25rem 0; color: #1e40af; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.add-adult:hover { text-decoration: underline; }
 .name-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); column-gap: 1rem; }
 
 .optional { font-weight: 400; color: #64748b; }
@@ -273,3 +275,12 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
     .admin-changes .done-bar p { flex: 1 0 100%; }
     .admin-changes .done-bar .btn { flex: 1; padding: 0.7rem; }
 }
+
+/* Families on the Students tab */
+.family-heading { font-size: 0.75rem; font-weight: 700; color: #1e40af; margin: 0.75rem 0 0.375rem; }
+.family-member { margin-left: 0.75rem; }
+.family-panel { margin-bottom: 1.5rem; }
+.family-panel h4 { margin: 0 0 0.75rem; font-size: 0.875rem; color: #475569; text-transform: uppercase; letter-spacing: 0.05em; }
+.family-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; background: #f8fafc; padding: 0.625rem 1rem; border-radius: 8px; margin-bottom: 0.5rem; font-size: 0.875rem; }
+.link-btn { background: none; border: none; padding: 0; font: inherit; color: #1e40af; text-decoration: underline; cursor: pointer; }
+.family-btn { padding: 0.3rem 0.6rem; background: white; border: 1px solid #94a3b8; border-radius: 6px; font: inherit; font-size: 0.75rem; color: #334155; cursor: pointer; }

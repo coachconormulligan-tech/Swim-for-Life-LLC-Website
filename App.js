@@ -53,6 +53,8 @@
         const [studentSearch, setStudentSearch] = useState('');
         const [editingNote, setEditingNote] = useState('');
         const [manualStudents, setManualStudents] = useState([]);
+        const [familyMarks, setFamilyMarks] = useState(null); // see "Families on the Students tab"; null until loaded
+        const [pageLinks, setPageLinks] = useState(null); // which private pages are connected (see bookings.js); null until loaded
         const [showAddStudentModal, setShowAddStudentModal] = useState(false);
         const [newStudentData, setNewStudentData] = useState({ name: '', birthday: '', parentName: '', email: '', phone: '' });
         const [showAddLessonModal, setShowAddLessonModal] = useState(false);
@@ -130,7 +132,8 @@
             poolSettings: (d) => setPoolSettings(d.data || {}),
             paid: (d) => setPaidLessons(new Set(d.data || [])),
             studentNotes: (d) => setStudentNotes(d.data || {}),
-            students: (d) => setManualStudents(d.data || [])
+            students: (d) => setManualStudents(d.data || []),
+            families: (d) => setFamilyMarks(d.data || {})
         })[name](doc || {});
         const watchSetting = (name) => db.collection('swimLessons').doc(name).onSnapshot(doc => {
             showSetting(name, doc.exists ? doc.data() : null);
@@ -212,16 +215,32 @@
             return () => window.removeEventListener('hashchange', openLink);
         }, []);
 
+        // Pages Coach Conor has connected to this family's own are shown with it. They are looked up
+        // each time and never remembered on the device, so disconnecting them takes effect.
+        const [familyLinks, setFamilyLinks] = useState({}); // { own id: [connected ids] }
         useEffect(() => {
             if (!db) return;
-            setFamilyDocs({});
+            setFamilyLinks({});
+            const show = (id) => (linked) => setFamilyLinks(prev => ({ ...prev, [id]: linked }));
+            const stops = familyIds.map(id => SwimBookings.watchLinks(db, id, show(id),
+                (error) => { console.error('Error loading connected lessons:', error); show(id)([]); }));
+            return () => stops.forEach(stop => stop());
+        }, [familyIds]);
+        const shownKey = [...new Set([...familyIds, ...familyIds.flatMap(id => familyLinks[id] || [])])].join(' ');
+        const shownFamilies = React.useMemo(() => shownKey.split(' ').filter(Boolean), [shownKey]);
+        useEffect(() => {
+            if (!db) return;
+            setFamilyDocs(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => shownFamilies.includes(id))));
             setFamilyLoadError(false);
-            const stops = familyIds.map(id => SwimBookings.watchFamily(db, id,
+            const stops = shownFamilies.map(id => SwimBookings.watchFamily(db, id,
                 (lessons) => setFamilyDocs(prev => ({ ...prev, [id]: lessons })),
                 (error) => { console.error('Error loading your lessons:', error); setFamilyLoadError(true); }));
             return () => stops.forEach(stop => stop());
-        }, [familyIds]);
-        const familySchedule = React.useMemo(() => SwimBookings.indexLessons(Object.values(familyDocs).flat()), [familyDocs]);
+        }, [shownFamilies]);
+        const scheduleOf = (ids) => SwimBookings.indexLessons(ids.flatMap(id => familyDocs[id] || []));
+        const familySchedule = React.useMemo(() => scheduleOf(shownFamilies), [familyDocs, shownFamilies]);
+        // Only this family's own bookings, for filling in the booking form with its details.
+        const ownSchedule = React.useMemo(() => scheduleOf(familyIds), [familyDocs, familyIds]);
         const forgetFamily = () => { SwimBookings.forgetFamilies(); setFamilyIds([]); };
 
         // Payment status, student notes and the student list are private: only load them
@@ -231,11 +250,15 @@
             const unsubPaid = watchSetting('paid');
             const unsubNotes = watchSetting('studentNotes');
             const unsubStudents = watchSetting('students');
+            const unsubFamilies = watchSetting('families');
+            const unsubLinks = SwimBookings.watchAllLinks(db, setPageLinks, error => console.error('Error loading connected pages:', error));
 
             return () => {
                 unsubPaid();
                 unsubNotes();
                 unsubStudents();
+                unsubFamilies();
+                unsubLinks();
             };
         }, [isAdmin]);
 
@@ -471,12 +494,13 @@
                     birthday: birthday || existing?.birthday || '',
                     parentName: lessonInfo.parentName || existing?.parentName || '',
                     email: lessonInfo.email || existing?.email || '',
-                    phone: lessonInfo.phone || existing?.phone || ''
+                    phone: lessonInfo.phone || existing?.phone || '',
+                    ...secondAdultOf(lessonInfo.parent2Name ? lessonInfo : existing)
                 };
                 if (existing) {
                     if (existing.name !== record.name || existing.birthday !== record.birthday ||
                         existing.parentName !== record.parentName || existing.email !== record.email ||
-                        existing.phone !== record.phone) {
+                        existing.phone !== record.phone || secondAdultText(existing) !== secondAdultText(record)) {
                         students[idx] = record;
                         changed = true;
                     }
@@ -917,13 +941,20 @@
             const matches = (lessonOrStudent, isThisStudent) => clean(lessonOrStudent.parentName) === clean(oldParent.name)
                 && (isThisStudent || (!!clean(oldParent.email) && clean(lessonOrStudent.email) === clean(oldParent.email)));
             const contact = { parentName: newContactData.parentName, email: newContactData.email.trim(), phone: newContactData.phone };
+            // Blank second adult details are only stored where they replace something
+            const withContact = (record) => ({ ...record, ...contact, ...Object.fromEntries(SECOND_ADULT.map(f => [f, (newContactData[f] || '').trim()]).filter(([f, value]) => value || record[f])) });
             const student = clean(studentName);
-            const update = (lesson) => matches(lesson, clean(lesson.swimmer1Name) === student || clean(lesson.swimmer2Name) === student) ? { ...lesson, ...contact } : lesson;
+            const update = (lesson) => matches(lesson, clean(lesson.swimmer1Name) === student || clean(lesson.swimmer2Name) === student) ? withContact(lesson) : lesson;
 
-            const newManualStudents = manualStudents.map(ms => matches(ms, clean(ms.name) === student) ? { ...ms, ...contact } : ms);
+            const newManualStudents = manualStudents.map(ms => matches(ms, clean(ms.name) === student) ? withContact(ms) : ms);
             const manualChanged = JSON.stringify(newManualStudents) !== JSON.stringify(manualStudents);
 
-            const settings = manualChanged ? { students: { data: newManualStudents } } : {};
+            // Swimmers marked as family with this parent's swimmers stay with them under a new email
+            const [oldFamily, newFamily] = [oldParent.email || '', contact.email].map(emailFamily);
+            const moves = !!familyMarks && !!clean(oldParent.email) && !!contact.email && oldFamily !== newFamily && Object.values(familyMarks).includes(oldFamily);
+            const marks = moves && Object.fromEntries(Object.entries(familyMarks).map(([key, family]) => [key, family === oldFamily ? newFamily : family]));
+
+            const settings = { ...(manualChanged && { students: { data: newManualStudents } }), ...(marks && { families: { data: marks } }) };
             if (!(await saveStudentEdit(update, settings))) return;
 
             setEditingStudentContact(null);
@@ -966,7 +997,17 @@
                 notesChanged = true;
             }
 
-            const settings = { ...(manualChanged && { students: { data: newManualStudents } }), ...(notesChanged && { studentNotes: { data: newNotes } }) };
+            // The family mark follows the new name. A swimmer others were added to stays with them.
+            const marks = { ...familyMarks };
+            if (familyMarks && newKey !== oldKey) {
+                const student = getAllStudents().find(s => studentKeyOf(s) === oldKey);
+                const mark = marks[oldKey] || (student && student.family.startsWith('solo:') && Object.values(marks).includes(student.family) ? student.family : null);
+                if (!onlyParent) delete marks[oldKey];
+                if (mark && !marks[newKey]) marks[newKey] = mark;
+            }
+            const marksChanged = !!familyMarks && !SwimBookings.same(marks, familyMarks);
+
+            const settings = { ...(manualChanged && { students: { data: newManualStudents } }), ...(notesChanged && { studentNotes: { data: newNotes } }), ...(marksChanged && { families: { data: marks } }) };
             if (!(await saveStudentEdit(update, settings))) return;
 
             setSelectedStudentKey(newKey);
@@ -988,7 +1029,9 @@
             const notesChanged = Object.prototype.hasOwnProperty.call(newNotes, key);
             if (notesChanged) delete newNotes[key];
 
-            const settings = { ...(manualChanged && { students: { data: newManualStudents } }), ...(notesChanged && { studentNotes: { data: newNotes } }) };
+            const { [key]: mark, ...marks } = familyMarks || {};
+
+            const settings = { ...(manualChanged && { students: { data: newManualStudents } }), ...(notesChanged && { studentNotes: { data: newNotes } }), ...(mark && { families: { data: marks } }) };
             if (!(await saveStudentEdit(update, settings))) return;
 
             if (selectedStudentKey === key) setSelectedStudentKey(null);
@@ -1026,6 +1069,7 @@
                 parentName: parent.name || '',
                 email: parent.email || '',
                 phone: parent.phone || '',
+                ...secondAdultOf(parent),
                 swimmer1Name: studentRecord.name,
                 swimmer1Birthday: (studentRecord.birthdays && studentRecord.birthdays[0]) || '',
                 lessonType: newLessonData.lessonType,
@@ -1114,6 +1158,9 @@
                 'Age 2': l.swimmer2Birthday ? calculateAge(l.swimmer2Birthday) : '',
                 'Email': l.email || '',
                 'Phone': l.phone || '',
+                'Other Adult': l.parent2Name || '',
+                'Other Adult Phone': l.parent2Phone || '',
+                'Other Adult Email': l.parent2Email || '',
                 'Price': l.price || 0
             }));
             const ws = XLSX.utils.json_to_sheet(data);
@@ -1346,7 +1393,17 @@ END:VEVENT
         // Get all unique students from all lessons
         const getAllStudents = () => {
             const students = {};
-            
+            // Each parent, with the second adult from the latest lesson that has one
+            const addParent = (student, record, birthday, date) => {
+                if (!record.parentName) return;
+                const key = record.parentName.toLowerCase().trim();
+                const parent = student.parents[key] = student.parents[key] || { name: record.parentName, birthday: birthday || '', email: record.email || '', phone: record.phone || '' };
+                const second = secondAdultOf(record);
+                if (Object.keys(second).length === 0 || date < parent.secondDate) return;
+                SECOND_ADULT.forEach(f => delete parent[f]);
+                Object.assign(parent, second, { secondDate: date });
+            };
+
             Object.entries(bookedLessons).forEach(([dateKey, lessons]) => {
                 const [y, m, d] = dateKey.split('-').map(Number);
                 const lessonDate = new Date(y, m, d);
@@ -1374,18 +1431,7 @@ END:VEVENT
                         }
                         if (lesson.swimmer1Birthday) students[key].birthdays.add(lesson.swimmer1Birthday);
                         
-                        // Track parent info
-                        if (lesson.parentName) {
-                            const parentKey = lesson.parentName.toLowerCase().trim();
-                            if (!students[key].parents[parentKey]) {
-                                students[key].parents[parentKey] = {
-                                    name: lesson.parentName,
-                                    birthday: lesson.swimmer1Birthday || '',
-                                    email: lesson.email,
-                                    phone: lesson.phone
-                                };
-                            }
-                        }
+                        addParent(students[key], lesson, lesson.swimmer1Birthday, lessonDate);
                         
                         // Track lessons
                         if (!isCancelled) {
@@ -1437,17 +1483,7 @@ END:VEVENT
                         }
                         if (lesson.swimmer2Birthday) students[key].birthdays.add(lesson.swimmer2Birthday);
                         
-                        if (lesson.parentName) {
-                            const parentKey = lesson.parentName.toLowerCase().trim();
-                            if (!students[key].parents[parentKey]) {
-                                students[key].parents[parentKey] = {
-                                    name: lesson.parentName,
-                                    birthday: lesson.swimmer2Birthday || '',
-                                    email: lesson.email,
-                                    phone: lesson.phone
-                                };
-                            }
-                        }
+                        addParent(students[key], lesson, lesson.swimmer2Birthday, lessonDate);
                         
                         if (!isCancelled) {
                             const today = new Date(); today.setHours(0,0,0,0);
@@ -1497,25 +1533,91 @@ END:VEVENT
                         isManual: true
                     };
                     if (ms.birthday) students[key].birthdays.add(ms.birthday);
-                    if (ms.parentName) {
-                        students[key].parents[ms.parentName.toLowerCase().trim()] = {
-                            name: ms.parentName,
-                            birthday: ms.birthday || '',
-                            email: ms.email || '',
-                            phone: ms.phone || ''
-                        };
-                    }
+                    addParent(students[key], ms, ms.birthday);
                 }
             });
 
             // Convert to array and sort lessons
-            return Object.values(students).map(s => ({
+            const all = Object.values(students).map(s => ({
                 ...s,
                 birthdays: Array.from(s.birthdays),
                 years: Array.from(s.years),
                 parents: Object.values(s.parents),
                 lessons: s.lessons.sort((a, b) => a.date - b.date)
-            })).sort((a, b) => getFamilyLastName(a).localeCompare(getFamilyLastName(b)) || a.name.localeCompare(b.name));
+            }));
+            // Families are listed together, under the last name most of the family has
+            const lastNames = {};
+            all.forEach(s => {
+                s.family = familyOf(s, all);
+                (lastNames[s.family] = lastNames[s.family] || []).push(getFamilyLastName(s));
+            });
+            const count = (names, name) => names.filter(n => n.toLowerCase() === name.toLowerCase()).length;
+            all.forEach(s => {
+                const names = lastNames[s.family];
+                s.familyName = names.reduce((best, name) => count(names, name) > count(names, best) ? name : best);
+            });
+            return all.sort((a, b) => a.familyName.localeCompare(b.familyName) || a.family.localeCompare(b.family) || a.name.localeCompare(b.name));
+        };
+
+        // ---- Families on the Students tab ----
+        // Swimmers booked with the same parent email are one family unless Coach Conor marks
+        // otherwise. A shared last name alone never makes them family. The marks are
+        // { swimmer's name in lowercase: family }, kept only for swimmers he has moved.
+        const studentKeyOf = (student) => student.name.toLowerCase().trim();
+        const emailFamily = (email) => `email:${email.toLowerCase().trim()}`;
+        const defaultFamily = (student) => {
+            const [email] = student.parents.map(p => (p.email || '').toLowerCase().trim()).filter(Boolean).sort();
+            return email ? emailFamily(email) : `solo:${studentKeyOf(student)}`;
+        };
+        // A swimmer with no mark, such as a new sibling, goes wherever the others with that parent
+        // email have been marked, unless some of them were left where they were.
+        const familyOf = (student, everyone) => {
+            const marks = familyMarks || {}, own = marks[studentKeyOf(student)], usual = defaultFamily(student);
+            if (own) return own;
+            const others = everyone.filter(s => defaultFamily(s) === usual).map(s => marks[studentKeyOf(s)]).filter(f => f && f.startsWith('email:'));
+            return others.length === 0 || others.includes(usual) ? usual : others[0];
+        };
+        // Every private page with a lesson for any of these swimmers. A page is `whole` if everyone on
+        // it is one of them; other pages are never connected, as that would show other people's lessons.
+        const pagesFor = (students) => {
+            const keys = new Set(students.map(studentKeyOf)), pages = {};
+            Object.values(savedSchedule.booked).flat().forEach(l => {
+                const page = pages[l.familyId] = pages[l.familyId] || { id: l.familyId, swimmers: new Set(), parents: new Set() };
+                [l.swimmer1Name, l.swimmer2Name].filter(Boolean).forEach(name => page.swimmers.add(name.trim()));
+                if (l.parentName) page.parents.add(l.parentName.trim());
+            });
+            const isOurs = (name) => keys.has(name.toLowerCase());
+            const touching = Object.values(pages).filter(p => [...p.swimmers].some(isOurs));
+            const whole = touching.filter(p => [...p.swimmers].every(isOurs));
+            return { touching, whole, mixed: touching.filter(p => !whole.includes(p)), outsiders: [...new Set(touching.flatMap(p => [...p.swimmers].filter(n => !isOurs(n))))] };
+        };
+        const isConnected = (pages) => pages.every(a => pages.every(b => a === b || (pageLinks[a.id] || []).includes(b.id)));
+        const mayConnect = (pages) => pages.length < 2 || isConnected(pages) || confirm(`Everyone with one of these private links will see all of this family's lessons, and can reschedule or cancel them. The links belong to: ${[...new Set(pages.map(p => [...p.parents].join(' / ') || 'no parent name'))].join(', ')}. Connect them?`);
+        const saveFamilyMarks = async (marks, links) => {
+            const before = [familyMarks, pageLinks];
+            setFamilyMarks(marks); setPageLinks(links);
+            try { await SwimBookings.saveFamilies(db, marks, before[1], links); }
+            catch (e) {
+                console.error('Error saving families:', e);
+                setFamilyMarks(before[0]); setPageLinks(before[1]);
+                alert('That change could not be saved. Please check your connection and try again.');
+            }
+        };
+        const marksWith = (students, family) => ({ ...familyMarks, ...Object.fromEntries(students.map(s => [studentKeyOf(s), family])) });
+        const disconnect = (students, marks = familyMarks) => saveFamilyMarks(marks, SwimBookings.relink(pageLinks, pagesFor(students).touching.map(p => p.id), []));
+        const connect = (students, marks = familyMarks) => {
+            const { touching, whole } = pagesFor(students);
+            if (mayConnect(whole)) saveFamilyMarks(marks, SwimBookings.relink(pageLinks, touching.map(p => p.id), whole.map(p => p.id)));
+        };
+        const leaveFamily = (allStudents, student) => {
+            const staying = allStudents.filter(s => s.family === student.family && s !== student);
+            disconnect([student], { ...marksWith(staying, student.family), [studentKeyOf(student)]: `own:${SwimBookings.newFamilyId()}` });
+        };
+        // Joins two swimmers' whole families into one, and connects their private pages.
+        const joinFamilies = (allStudents, a, b) => {
+            const family = a.family.startsWith('email:') || !b.family.startsWith('email:') ? a.family : b.family;
+            const everyone = allStudents.filter(s => s.family === a.family || s.family === b.family);
+            connect(everyone, marksWith(everyone, family));
         };
 
         const updateStudentNote = (studentKey, note) => {
@@ -2117,6 +2219,10 @@ END:VEVENT
                         {adminTab === 'students' && (() => {
                             const allStudents = getAllStudents();
                             const selectedStudent = selectedStudentKey ? allStudents.find(s => s.name && s.name.toLowerCase().trim() === selectedStudentKey) : null;
+                            const found = allStudents.filter(s => [s.name, ...s.parents.flatMap(p => [p.name, p.parent2Name || ''])].join(' ').toLowerCase().includes(studentSearch.toLowerCase()));
+                            const familyNow = selectedStudent ? allStudents.filter(s => s.family === selectedStudent.family && s !== selectedStudent) : [];
+                            const notFamily = selectedStudent ? allStudents.filter(s => s.family !== selectedStudent.family) : [];
+                            const sameLastName = notFamily.filter(s => getFamilyLastName(s).toLowerCase() === getFamilyLastName(selectedStudent).toLowerCase());
                             return (
                             <>
                                 <div style={{display: 'flex', justifyContent: 'flex-end', marginBottom: '1rem'}}>
@@ -2146,15 +2252,17 @@ END:VEVENT
                                                 />
                                             </div>
                                             <div style={{maxHeight: '500px', overflowY: 'auto'}}>
-                                                {allStudents
-                                                    .filter(s => [s.name, ...s.parents.map(p => p.name)].join(' ').toLowerCase().includes(studentSearch.toLowerCase()))
-                                                    .map((student, i) => {
+                                                {found.map((student, i) => {
+                                                        const inFamily = allStudents.filter(s => s.family === student.family).length > 1;
+                                                        const startsFamily = inFamily && (i === 0 || found[i - 1].family !== student.family);
                                                         const studentKey = student.name.toLowerCase().trim();
                                                         const isSelected = selectedStudentKey === studentKey;
                                                         const hasNotes = studentNotes[studentKey];
                                                         return (
+                                                            <React.Fragment key={student.family + student.name}>
+                                                            {startsFamily && <div className="family-heading">{student.familyName} family</div>}
                                                             <div
-                                                                key={i}
+                                                                className={inFamily ? 'family-member' : undefined}
                                                                 onClick={() => setSelectedStudentKey(studentKey)}
                                                                 style={{
                                                                     padding: '0.75rem 1rem',
@@ -2172,7 +2280,7 @@ END:VEVENT
                                                                             {student.name}
                                                                             {hasNotes && <span style={{marginLeft: '0.5rem', color: '#f59e0b'}}>📝</span>}
                                                                         </div>
-                                                                        {student.parents.length > 0 && <div style={{fontSize: '0.8rem', color: '#475569'}}>Parent: {student.parents.map(p => p.name).join(', ')}</div>}
+                                                                        {student.parents.length > 0 && <div style={{fontSize: '0.8rem', color: '#475569'}}>{student.parents.some(p => p.parent2Name) ? 'Parents/caregivers' : 'Parent'}: {student.parents.flatMap(p => [p.name, p.parent2Name]).filter(Boolean).join(', ')}</div>}
                                                                         <div style={{fontSize: '0.75rem', color: '#64748b'}}>
                                                                             {student.totalLessons} lesson{student.totalLessons !== 1 ? 's' : ''} 
                                                                             {student.upcomingLessons > 0 && <span style={{color: '#059669'}}> • {student.upcomingLessons} upcoming</span>}
@@ -2185,9 +2293,10 @@ END:VEVENT
                                                                     </div>
                                                                 </div>
                                                             </div>
+                                                            </React.Fragment>
                                                         );
                                                     })}
-                                                {allStudents.filter(s => [s.name, ...s.parents.map(p => p.name)].join(' ').toLowerCase().includes(studentSearch.toLowerCase())).length === 0 && (
+                                                {found.length === 0 && (
                                                     <div style={{textAlign: 'center', padding: '2rem', color: '#64748b'}}>
                                                         {studentSearch ? 'No students found' : 'No students yet'}
                                                     </div>
@@ -2292,6 +2401,44 @@ END:VEVENT
                                                     </div>
                                                 </div>
                                                 
+                                                {/* Family */}
+                                                {familyMarks && pageLinks && (
+                                                    <div className="family-panel">
+                                                        <h4>Family</h4>
+                                                        {familyNow.length > 0 ? (
+                                                            <div className="family-row">
+                                                                <span>With {familyNow.map((s, i) => <React.Fragment key={s.name}>{i > 0 && ', '}<button className="link-btn" onClick={() => { setSelectedStudentKey(studentKeyOf(s)); setEditingStudentProfile(false); }}>{s.name}</button></React.Fragment>)}</span>
+                                                                <button className="family-btn" onClick={() => leaveFamily(allStudents, selectedStudent)}>{selectedStudent.name} is not in this family</button>
+                                                            </div>
+                                                        ) : <div className="family-row"><span>No other swimmers in this family.</span></div>}
+                                                        {(() => {
+                                                            const everyone = [selectedStudent, ...familyNow], { whole, mixed, outsiders } = pagesFor(everyone);
+                                                            const connected = whole.length > 1 && isConnected(whole), mixedConnected = mixed.some(p => pageLinks[p.id]);
+                                                            return <>
+                                                                {whole.length > 1 && (
+                                                                    <div className="family-row">
+                                                                        <span>{connected ? 'Private page: everyone sees all of this family\'s lessons.' : `Private page: this family's lessons are split between ${whole.length} private links.`}</span>
+                                                                        <button className="family-btn" onClick={() => connected ? disconnect(everyone) : connect(everyone)}>{connected ? 'Stop showing them together' : 'Show them together'}</button>
+                                                                    </div>
+                                                                )}
+                                                                {mixed.length > 0 && <div className="family-row"><span>Private page: {outsiders.join(', ')} {outsiders.length === 1 ? 'is' : 'are'} on the same private link as this family but not marked as family. {mixedConnected ? 'That link is still connected, so their lessons show on the others too.' : "That link still shows both, and isn't connected to any others."}</span>{mixedConnected && <button className="family-btn" onClick={() => disconnect(everyone)}>Stop showing them together</button>}</div>}
+                                                            </>;
+                                                        })()}
+                                                        {sameLastName.map(s => (
+                                                            <div className="family-row" key={s.name}>
+                                                                <span><button className="link-btn" onClick={() => { setSelectedStudentKey(studentKeyOf(s)); setEditingStudentProfile(false); }}>{s.name}</button> has the same last name but isn't marked as family</span>
+                                                                <button className="family-btn" onClick={() => joinFamilies(allStudents, selectedStudent, s)}>They are family</button>
+                                                            </div>
+                                                        ))}
+                                                        {notFamily.length > sameLastName.length && (
+                                                            <select className="form-select" aria-label="Add a family member with a different last name" value="" onChange={(e) => joinFamilies(allStudents, selectedStudent, allStudents.find(s => studentKeyOf(s) === e.target.value))}>
+                                                                <option value="">Add a family member with a different last name…</option>
+                                                                {notFamily.filter(s => !sameLastName.includes(s)).map(s => <option key={s.name} value={studentKeyOf(s)}>{s.name}{s.parents[0] ? ` (parent: ${s.parents[0].name})` : ''}</option>)}
+                                                            </select>
+                                                        )}
+                                                    </div>
+                                                )}
+
                                                 {/* Parent/Contact Info */}
                                                 {(
                                                     <div style={{marginBottom: '1.5rem'}}>
@@ -2319,6 +2466,10 @@ END:VEVENT
                                                                             className="form-input"
                                                                             style={{margin: 0, padding: '0.5rem'}}
                                                                         />
+                                                                        <div style={{fontSize: '0.8rem', fontWeight: 600, color: '#475569', marginTop: '0.5rem'}}>Other parent or caregiver (optional)</div>
+                                                                        <NameInputs id="edit-parent2" compact value={editContactData.parent2Name} onChange={(parent2Name) => setEditContactData({...editContactData, parent2Name})} />
+                                                                        <input type="email" aria-label="Other adult's email" placeholder="Email" maxLength="200" value={editContactData.parent2Email} onChange={(e) => setEditContactData({...editContactData, parent2Email: e.target.value})} className="form-input" style={{margin: 0, padding: '0.5rem'}} />
+                                                                        <input type="tel" aria-label="Other adult's phone" placeholder="Phone" maxLength="40" value={editContactData.parent2Phone} onChange={(e) => setEditContactData({...editContactData, parent2Phone: e.target.value})} className="form-input" style={{margin: 0, padding: '0.5rem'}} />
                                                                         <div style={{display: 'flex', gap: '0.5rem', marginTop: '0.25rem'}}>
                                                                             <button 
                                                                                 onClick={() => updateStudentContact(selectedStudent.name, parent, editContactData)}
@@ -2336,6 +2487,12 @@ END:VEVENT
                                                                             <div style={{fontWeight: 500}}>{parent.name || 'No parent details yet'}</div>
                                                                             {parent.email && <div style={{fontSize: '0.875rem', color: '#3b82f6'}}>{parent.email}</div>}
                                                                             {parent.phone && <div style={{fontSize: '0.875rem', color: '#64748b'}}>{parent.phone}</div>}
+                                                                            {secondAdultText(parent) && <div style={{marginTop: '0.5rem', fontSize: '0.875rem', color: '#64748b'}}>
+                                                                                <div style={{fontSize: '0.75rem'}}>Other parent or caregiver</div>
+                                                                                <div style={{fontWeight: 500, fontSize: '1rem', color: '#1e293b'}}>{parent.parent2Name}</div>
+                                                                                {parent.parent2Email && <div style={{color: '#3b82f6'}}>{parent.parent2Email}</div>}
+                                                                                {parent.parent2Phone && <div>{parent.parent2Phone}</div>}
+                                                                            </div>}
                                                                         </div>
                                                                         <button 
                                                                             onClick={() => {
@@ -2343,7 +2500,10 @@ END:VEVENT
                                                                                 setEditContactData({
                                                                                     parentName: parent.name || '',
                                                                                     email: parent.email || '',
-                                                                                    phone: parent.phone || ''
+                                                                                    phone: parent.phone || '',
+                                                                                    parent2Name: parent.parent2Name || '',
+                                                                                    parent2Email: parent.parent2Email || '',
+                                                                                    parent2Phone: parent.parent2Phone || ''
                                                                                 });
                                                                             }}
                                                                             style={{padding: '0.25rem 0.5rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', fontSize: '0.7rem', cursor: 'pointer', fontFamily: 'inherit'}}
@@ -2771,7 +2931,7 @@ END:VEVENT
 
         if (showLessonsPage) {
             const state = familyIds.length === 0 ? 'none' : familyLoadError ? 'error'
-                : familyIds.some(id => !familyDocs[id]) || scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? 'loading' : 'ready';
+                : familyIds.some(id => !familyLinks[id]) || shownFamilies.some(id => !familyDocs[id]) || scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? 'loading' : 'ready';
             return <LessonsPage {...{familySchedule, state, pools, saveFamilyChanges, getOpenTimes, getDaySlots, forgetFamily}} canChange={scheduleState === 'ready' && bookingOpen === true} />;
         }
 
@@ -2781,7 +2941,7 @@ END:VEVENT
                 <section className={`about-section ${showAbout ? 'visible' : ''}`} id="about"><div className="about-content"><h2>About Coach Conor</h2><div className="about-photo-wrapper"><img src="coach-conor.jpg" alt="Coach Conor Mulligan" className="about-photo" width="200" height="200" loading="lazy" /></div><p>Coach Conor is a Raleigh native with a deep love of swimming and a life of experience in the sport. He currently serves as the head coach of the Wood Valley Otters, returning this year for his fifth year. He has over ten years of coaching experience working with swimmers of all ages on technique and stroke work.</p><p>When Coach Conor is not coaching in the summer, he works as a humanities teacher for middle and high schoolers at St. Thomas More Academy. He is the head coach of the school's swim team, which he started in 2015 while he was a student.</p><p>Coach Conor graduated from Hillsdale College and now lives in Knightdale with his lovely wife and daughter. During his free time, he enjoys reading, writing, and playing board games.</p><p className="about-certified">Coach Conor is lifeguard certified.</p></div></section>
                 <section className={`locations-section ${showLocations ? 'visible' : ''}`} id="locations"><div className="locations-content"><h2>Available Locations</h2>{pools.length === 0 ? <p className="locations-empty">No locations are currently listed. Check back soon!</p> : pools.map(pool => (<div key={pool.id} className="location-card"><div className="location-name">{pool.name}</div>{pool.address && <div className="location-address">{pool.address}</div>}<div className="location-card-actions"><button className="location-book-btn" onClick={() => handleLocationBookingClick(pool.id)}>Book a lesson here</button>{pool.address && <a className="location-directions-btn" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pool.address)}`} target="_blank" rel="noopener noreferrer">Get directions</a>}</div></div>))}</div></section>
                 <section className="pricing"><h2>Pricing</h2><div className="price-grid"><button type="button" className="price-card" onClick={() => handleBookingClick('private')}><div className="swimmers">1 Swimmer</div><div className="amount">$40</div><div className="duration">30 minutes</div><div className="click-hint">Click to book</div></button><button type="button" className="price-card" onClick={() => handleBookingClick('group')}><div className="swimmers">2 Swimmers</div><div className="amount">$70</div><div className="duration">30 minutes</div><div className="click-hint">Click to book</div></button></div><div className="info-grid"><div className="info-card"><h3>What to Bring</h3><p>Swimsuit, goggles and a towel.</p></div><div className="info-card"><h3>Payment</h3><p>Cash, check or Zelle.</p></div><div className="info-card"><h3>Cancellations</h3><p>Please try to give at least 24 hours notice if you need to cancel or reschedule.</p></div></div></section>
-                <section className={`calendar-section ${showCalendar ? 'visible' : ''}`} id="calendar"><h2>Book Your Lesson</h2>{scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? <p className="calendar-notice">Loading the schedule…</p> : scheduleState === 'error' || !bookingOpen ? <p className="calendar-notice" role="alert">Online booking isn't available right now. Please try again shortly, or contact Coach Conor at <a href="tel:+19196951534">919-695-1534</a>.</p> : <SwimLessonCalendar {...{preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, familySchedule, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson}} />}</section>
+                <section className={`calendar-section ${showCalendar ? 'visible' : ''}`} id="calendar"><h2>Book Your Lesson</h2>{scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? <p className="calendar-notice">Loading the schedule…</p> : scheduleState === 'error' || !bookingOpen ? <p className="calendar-notice" role="alert">Online booking isn't available right now. Please try again shortly, or contact Coach Conor at <a href="tel:+19196951534">919-695-1534</a>.</p> : <SwimLessonCalendar {...{preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, familySchedule: ownSchedule, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson}} />}</section>
                 <section className={`contact-section ${showContact ? 'visible' : ''}`} id="contact"><div className="contact-content"><h2>Contact</h2><p className="contact-intro">Questions about lessons? Reach out anytime — I'm happy to help.</p><div className="contact-grid"><a className="contact-card" href="tel:+19196951534"><div className="contact-label">Phone</div><div className="contact-value">919-695-1534</div></a><a className="contact-card" href="mailto:coach.conor.mulligan@gmail.com"><div className="contact-label">Email</div><div className="contact-value">coach.conor.mulligan@gmail.com</div></a></div></div></section><footer><p>&copy; {new Date().getFullYear()} Swim for Life, LLC</p></footer>
             </>
         );

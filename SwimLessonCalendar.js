@@ -10,7 +10,7 @@
         const [showBookingForm, setShowBookingForm] = useState(false);
         const [bookingType, setBookingType] = useState('weekly');
         const [showConfirmModal, setShowConfirmModal] = useState(false);
-        const [formData, setFormData] = useState({ parentFirstName: '', parentLastName: '', swimmer1Name: '', swimmer1Birthday: '', swimmer2Name: '', swimmer2Birthday: '', email: '', phone: '', lessonType: 'private' });
+        const [formData, setFormData] = useState({ parentFirstName: '', parentLastName: '', swimmer1Name: '', swimmer1Birthday: '', swimmer2Name: '', swimmer2Birthday: '', email: '', phone: '', hasParent2: false, parent2Name: '', parent2Email: '', parent2Phone: '', lessonType: 'private' });
         const [formErrors, setFormErrors] = useState({});
         const [hasAutoSelected, setHasAutoSelected] = useState(false);
         const [lookupStatus, setLookupStatus] = useState(null); // 'found', 'select', null
@@ -92,7 +92,7 @@
         const lookupFamily = () => {
             const swimmersMap = {}; // key: swimmer name lowercase, value: swimmer data
             let parentInfo = { parentName: '', phone: '', email: '' };
-            let mostRecentParentDate = null;
+            let mostRecentParentDate = null, parent2 = {}, parent2Date = null;
             
             Object.entries(familySchedule.booked).forEach(([dateKey, lessons]) => {
                 const [y, m, d] = dateKey.split('-').map(Number);
@@ -110,6 +110,11 @@
                             };
                         }
                         
+                        if (lesson.parent2Name && (!parent2Date || lessonDate > parent2Date)) {
+                            parent2Date = lessonDate;
+                            parent2 = secondAdultOf(lesson);
+                        }
+
                         // Track swimmer 1
                         if (lesson.swimmer1Name) {
                             const key = lesson.swimmer1Name.toLowerCase().trim();
@@ -147,6 +152,7 @@
                     parentName: parentInfo.parentName,
                     phone: parentInfo.phone,
                     email: parentInfo.email,
+                    parent2,
                     swimmer1Name: swimmers[0].name,
                     swimmer1Birthday: swimmers[0].birthday,
                     swimmer2Name: '',
@@ -160,7 +166,8 @@
                 setLookupData({
                     parentName: parentInfo.parentName,
                     phone: parentInfo.phone,
-                    email: parentInfo.email
+                    email: parentInfo.email,
+                    parent2
                 });
                 setLookupSwimmers(swimmers);
                 setSelectedSwimmerIndexes([]);
@@ -206,6 +213,9 @@
                     parentFirstName: splitName(lookupData.parentName).first,
                     parentLastName: splitName(lookupData.parentName).last,
                     phone: lookupData.phone,
+                    hasParent2: !!lookupData.parent2.parent2Name,
+                    parent2Name: '', parent2Email: '', parent2Phone: '',
+                    ...lookupData.parent2,
                     swimmer1Name: lookupData.swimmer1Name,
                     swimmer1Birthday: lookupData.swimmer1Birthday,
                     swimmer2Name: lookupData.swimmer2Name,
@@ -322,7 +332,7 @@
             if (availTime && !showBookingForm && !reschedulingConflict) setShowBookingForm(true);
         };
 
-        const resetForm = () => { setFormData({ parentFirstName: '', parentLastName: '', swimmer1Name: '', swimmer1Birthday: '', swimmer2Name: '', swimmer2Birthday: '', email: '', phone: '', lessonType: preselectedType || 'private' }); setFormErrors({}); setBookingError(''); setShowBookingForm(false); setBookingType('weekly'); };
+        const resetForm = () => { setFormData({ parentFirstName: '', parentLastName: '', swimmer1Name: '', swimmer1Birthday: '', swimmer2Name: '', swimmer2Birthday: '', email: '', phone: '', hasParent2: false, parent2Name: '', parent2Email: '', parent2Phone: '', lessonType: preselectedType || 'private' }); setFormErrors({}); setBookingError(''); setShowBookingForm(false); setBookingType('weekly'); };
 
         // Save lessons for these dates ({ year, month, day, time }) and wait for the server to
         // confirm. Returns whether it worked; if not, nothing was booked and the parent is told.
@@ -381,7 +391,7 @@
         };
 
         const parentFullName = [formData.parentFirstName, formData.parentLastName].map(n => n.trim()).filter(Boolean).join(' ');
-        const handleBookClick = () => { if (!selectedDate || !selectedTime) return; if (!validateEmail(formData.email)) { setFormErrors(e => ({...e, email: 'Please enter a valid email'})); return; } if (!validatePhone(formData.phone)) { setFormErrors(e => ({...e, phone: 'Please enter a valid phone number'})); return; } setShowConfirmModal(true); };
+        const handleBookClick = () => { if (!selectedDate || !selectedTime) return; if (!validateEmail(formData.email)) { setFormErrors(e => ({...e, email: 'Please enter a valid email'})); return; } if (!validatePhone(formData.phone)) { setFormErrors(e => ({...e, phone: 'Please enter a valid phone number'})); return; } if (formData.hasParent2 && formData.parent2Phone && !validatePhone(formData.parent2Phone)) { setFormErrors(e => ({...e, parent2Phone: 'Please enter a valid phone number, or leave this blank'})); return; } if (formData.hasParent2 && formData.parent2Email && !validateEmail(formData.parent2Email)) { setFormErrors(e => ({...e, parent2Email: 'Please enter a valid email, or leave this blank'})); return; } setShowConfirmModal(true); };
 
         // Tell the family and Coach Conor what was booked
         const sendBookingEmails = async () => {
@@ -452,6 +462,7 @@ END:VEVENT
         const confirmBooking = async () => {
             if (isSaving) return;
             const lessonInfo = { time: selectedTime, parentName: parentFullName, swimmer1Name: formData.swimmer1Name, swimmer1Birthday: formData.swimmer1Birthday, email: formData.email, phone: formData.phone, lessonType: formData.lessonType, price: formData.lessonType === 'private' ? 40 : 70, poolId: selectedPool };
+            if (formData.hasParent2) Object.assign(lessonInfo, secondAdultOf(formData));
             if (formData.lessonType === 'group') { lessonInfo.swimmer2Name = formData.swimmer2Name; lessonInfo.swimmer2Birthday = formData.swimmer2Birthday; }
 
             if (bookingType === 'single') {
@@ -760,9 +771,18 @@ END:VEVENT
                         </div>
                         <div className="form-group"><label htmlFor="book-email">Email <span className="req">*</span></label><input id="book-email" autoComplete="email" required aria-invalid={!!formErrors.email} aria-describedby={formErrors.email ? 'book-email-error' : undefined} type="email" value={formData.email} onChange={(e) => { setFormData({...formData, email: e.target.value}); if (formErrors.email && validateEmail(e.target.value)) setFormErrors({...formErrors, email: null}); }} className={`form-input ${formErrors.email ? 'error' : ''}`} placeholder="example@email.com" />{formErrors.email && <div className="error-message" id="book-email-error" role="alert">{formErrors.email}</div>}</div>
                         <div className="form-group"><label htmlFor="book-phone">Phone Number <span className="req">*</span></label><input id="book-phone" autoComplete="tel" required aria-invalid={!!formErrors.phone} aria-describedby={formErrors.phone ? 'book-phone-error' : undefined} type="tel" value={formData.phone} onChange={(e) => { const f = formatPhoneNumber(e.target.value); setFormData({...formData, phone: f}); if (formErrors.phone && validatePhone(f)) setFormErrors({...formErrors, phone: null}); }} className={`form-input ${formErrors.phone ? 'error' : ''}`} placeholder="(555) 123-4567" />{formErrors.phone && <div className="error-message" id="book-phone-error" role="alert">{formErrors.phone}</div>}</div>
+                        {!formData.hasParent2 && <button type="button" className="add-adult" onClick={() => setFormData({...formData, hasParent2: true})}>+ Add another parent or caregiver <span className="optional">(optional)</span></button>}
+                        {formData.hasParent2 && <div className="section-divider">
+                            <div className="section-title">Other Parent or Caregiver</div>
+                            <p className="field-hint" style={{margin: '-0.5rem 0 1rem'}}>For Coach Conor's records. Lesson emails go only to the first parent.</p>
+                            <NameInputs id="book-parent2" firstRequired lastHint="(optional)" value={formData.parent2Name} onChange={(name) => setFormData({...formData, parent2Name: name})} />
+                            <div className="form-group"><label htmlFor="book-parent2-phone">Phone Number <span className="optional">(optional)</span></label><input id="book-parent2-phone" autoComplete="off" aria-invalid={!!formErrors.parent2Phone} aria-describedby={formErrors.parent2Phone ? 'book-parent2-phone-error' : undefined} type="tel" value={formData.parent2Phone} onChange={(e) => { setFormData({...formData, parent2Phone: formatPhoneNumber(e.target.value)}); setFormErrors({...formErrors, parent2Phone: null}); }} className={`form-input ${formErrors.parent2Phone ? 'error' : ''}`} placeholder="(555) 123-4567" />{formErrors.parent2Phone && <div className="error-message" id="book-parent2-phone-error" role="alert">{formErrors.parent2Phone}</div>}</div>
+                            <div className="form-group"><label htmlFor="book-parent2-email">Email <span className="optional">(optional)</span></label><input id="book-parent2-email" autoComplete="off" maxLength="200" aria-invalid={!!formErrors.parent2Email} aria-describedby={formErrors.parent2Email ? 'book-parent2-email-error' : undefined} type="email" value={formData.parent2Email} onChange={(e) => { setFormData({...formData, parent2Email: e.target.value}); setFormErrors({...formErrors, parent2Email: null}); }} className={`form-input ${formErrors.parent2Email ? 'error' : ''}`} placeholder="example@email.com" />{formErrors.parent2Email && <div className="error-message" id="book-parent2-email-error" role="alert">{formErrors.parent2Email}</div>}</div>
+                            <button type="button" className="add-adult" onClick={() => { setFormData({...formData, hasParent2: false, parent2Name: '', parent2Email: '', parent2Phone: ''}); setFormErrors({...formErrors, parent2Phone: null, parent2Email: null}); }}>Remove this person</button>
+                        </div>}
                         <div className="section-divider"><div className="section-title">Swimmer 1 Information</div><NameInputs id="book-swimmer1" label="Swimmer " firstRequired lastHint="(optional)" value={formData.swimmer1Name} onChange={(name) => setFormData({...formData, swimmer1Name: name})} /><div className="form-group"><label htmlFor="book-birthday1">Swimmer Birthday <span className="req">*</span></label><input id="book-birthday1" required type="date" value={formData.swimmer1Birthday} onChange={(e) => setFormData({...formData, swimmer1Birthday: e.target.value})} className="form-input" />{formData.swimmer1Birthday && <div style={{fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem'}}>Age: {calculateAge(formData.swimmer1Birthday)}</div>}</div></div>
                         {formData.lessonType === 'group' && <div className="section-divider"><div className="section-title">Swimmer 2 Information</div><NameInputs id="book-swimmer2" label="Swimmer " firstRequired lastHint="(optional)" value={formData.swimmer2Name} onChange={(name) => setFormData({...formData, swimmer2Name: name})} /><div className="form-group"><label htmlFor="book-birthday2">Swimmer Birthday <span className="req">*</span></label><input id="book-birthday2" required type="date" value={formData.swimmer2Birthday} onChange={(e) => setFormData({...formData, swimmer2Birthday: e.target.value})} className="form-input" />{formData.swimmer2Birthday && <div style={{fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem'}}>Age: {calculateAge(formData.swimmer2Birthday)}</div>}</div></div>}
-                        <div className="btn-row"><button onClick={handleBookClick} disabled={!formData.parentFirstName.trim() || !formData.parentLastName.trim() || !formData.email || !formData.phone || !formData.swimmer1Name || !formData.swimmer1Birthday || (formData.lessonType === 'group' && (!formData.swimmer2Name || !formData.swimmer2Birthday))} className="btn btn-success">Book</button><button onClick={() => { resetForm(); setSelectedTime(''); setSelectedDate(null); clearLookup(); }} className="btn btn-secondary">Cancel</button></div>
+                        <div className="btn-row"><button onClick={handleBookClick} disabled={!formData.parentFirstName.trim() || !formData.parentLastName.trim() || !formData.email || !formData.phone || !formData.swimmer1Name || !formData.swimmer1Birthday || (formData.hasParent2 && !formData.parent2Name) || (formData.lessonType === 'group' && (!formData.swimmer2Name || !formData.swimmer2Birthday))} className="btn btn-success">Book</button><button onClick={() => { resetForm(); setSelectedTime(''); setSelectedDate(null); clearLookup(); }} className="btn btn-secondary">Cancel</button></div>
                     </div>
                     );
                 })()}
@@ -779,6 +799,7 @@ END:VEVENT
                             <div className="confirm-row"><span className="confirm-label">Parent</span><span className="confirm-value">{parentFullName}</span></div>
                             <div className="confirm-row"><span className="confirm-label">Swimmer(s)</span><span className="confirm-value">{formData.swimmer1Name} (Age: {calculateAge(formData.swimmer1Birthday)}){formData.swimmer2Name && <><br/>{formData.swimmer2Name} (Age: {calculateAge(formData.swimmer2Birthday)})</>}</span></div>
                             <div className="confirm-row"><span className="confirm-label">Contact</span><span className="confirm-value">{formData.email}<br/>{formData.phone}</span></div>
+                            {formData.hasParent2 && <div className="confirm-row"><span className="confirm-label">Other Adult</span><span className="confirm-value" style={{whiteSpace: 'pre-line'}}>{secondAdultText(formData)}</span></div>}
                         </div>
                         <div className="btn-row"><button onClick={confirmBooking} disabled={isSaving} className="btn btn-success">{isSaving ? 'Saving…' : 'Confirm Booking'}</button><button onClick={() => setShowConfirmModal(false)} disabled={isSaving} className="btn btn-secondary">Go Back</button></div>
                     </Dialog>

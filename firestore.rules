@@ -92,6 +92,13 @@ service cloud.firestore {
       allow delete: if isSwimAdmin() || freedByItsFamily(slotId);
     }
 
+    // Lists the other private pages whose lessons this one shows too. Only the admin can connect
+    // pages, by marking swimmers as family; a family can read the list for its own page.
+    match /swimFamilies/{familyId} {
+      allow get: if familyId.size() >= 32 || isSwimAdmin();
+      allow list, write: if isSwimAdmin();
+    }
+
     // Knowing the long random familyId is what grants access. It is only ever given to the
     // family itself (on their device and in their confirmation email) and can't be listed.
     match /swimFamilies/{familyId}/swimBookings/{bookingId} {
@@ -99,13 +106,16 @@ service cloud.firestore {
         let d = request.resource.data;
         return d.keys().hasOnly(['dateKey', 'time', 'cancelled', 'createdAt', 'parentName', 'email',
             'phone', 'swimmer1Name', 'swimmer1Birthday', 'swimmer2Name', 'swimmer2Birthday',
-            'lessonType', 'price', 'poolId'])
+            'lessonType', 'price', 'poolId', 'parent2Name', 'parent2Email', 'parent2Phone'])
           && d.cancelled == false
           && d.createdAt == request.time
           && shortText(d.parentName, 200) && shortText(d.email, 200) && shortText(d.phone, 40)
           && shortText(d.swimmer1Name, 200) && shortText(d.swimmer1Birthday, 20)
           && shortText(d.get('swimmer2Name', ''), 200) && shortText(d.get('swimmer2Birthday', ''), 20)
           && shortText(d.poolId, 100)
+          // An optional second parent or caregiver
+          && (!('parent2Name' in d || 'parent2Email' in d || 'parent2Phone' in d)
+            || (shortText(d.parent2Name, 200) && shortText(d.get('parent2Email', ''), 200) && shortText(d.get('parent2Phone', ''), 40)))
           && ((d.lessonType == 'private' && d.price == 40) || (d.lessonType == 'group' && d.price == 70));
       }
       // The matching slot has to be taken in the same save as the booking.

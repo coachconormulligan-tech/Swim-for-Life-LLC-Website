@@ -83,6 +83,11 @@ const NameInputs = ({ id, value, onChange, label = '', firstRequired, lastHint =
 // Swimmers are often entered by first name only, so use the parent's last name for those.
 const getFamilyLastName = (student) => splitName(student.name).last || (student.parents || []).map(p => splitName(p.name).last).find(Boolean) || student.name || '';
 
+// A second parent or caregiver is optional, for Coach Conor's records only; nothing is emailed to them.
+const SECOND_ADULT = ['parent2Name', 'parent2Phone', 'parent2Email'];
+const secondAdultOf = (record) => Object.fromEntries(SECOND_ADULT.filter(f => record && record[f]).map(f => [f, record[f]]));
+const secondAdultText = (record) => Object.values(secondAdultOf(record)).join('\n');
+
 // Every active (non-cancelled), non-past lesson, soonest first. On the public site this is
 // given only the family's own lessons (see bookings.js), so it covers all their swimmers.
 const getUpcomingLessons = (bookedLessons, cancelledLessons, pools, include = () => true) => {

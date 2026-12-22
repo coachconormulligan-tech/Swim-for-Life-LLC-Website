@@ -168,3 +168,18 @@ Status Colors:
 - #fcd34d (warning yellow)
 
 ================================================================
+
+
+================================================================================
+BOOKING STORAGE (bookings.js, firestore.rules)
+================================================================================
+bookings.js holds all code that reads or writes bookings:
+  swimSlots       public; only says which date+times are taken
+  swimFamilies    private; each family's lessons, under a long random family id
+  swimLessons     settings, pools, notes, payments (admin-only except settings/pools)
+
+The family id works like a password. It is kept on the parent's device and sent as a
+private link inside {{upcoming_lessons}} in the confirmation email.
+
+firestore.rules is a reference copy. Changing it does nothing until the same rules are
+published in the Firebase console (Firestore Database -> Rules).

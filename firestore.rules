@@ -1,0 +1,89 @@
+rules_version = '2';
+
+// Firestore rules for the Swim for Life website.
+//
+// This file is a reference copy: the live rules are edited in the Firebase console
+// (Firestore Database -> Rules). If the project has rules for anything besides this
+// website, keep them, and add only the Swim for Life blocks below.
+//
+//   swimSlots/{slotId}                          public: which date+times are taken, nothing else
+//   swimFamilies/{familyId}/swimBookings/{id}   private: names, birthdays, contact details
+//   swimLessons/{docId}                         settings and pools (public), the rest admin-only
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSwimAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'coach.conor.mulligan@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    // Set by the admin dashboard once existing bookings have been moved over.
+    function bookingIsOpen() {
+      return get(/databases/$(database)/documents/swimLessons/bookingStatus).data.open == true;
+    }
+
+    function shortText(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    match /swimLessons/{docId} {
+      allow read: if docId in ['settings', 'pools', 'poolSettings', 'bookingStatus'] || isSwimAdmin();
+      allow write: if isSwimAdmin();
+    }
+
+    // A slot can be created but not overwritten, so two people can't take the same time.
+    match /swimSlots/{slotId} {
+      function validSlot() {
+        let d = request.resource.data;
+        let key = d.dateKey.split('-');
+        let day = d.day.split('-');
+        return d.keys().hasOnly(['dateKey', 'time', 'day', 'createdAt'])
+          && slotId == d.dateKey + '_' + d.time
+          && d.dateKey.matches('^20[0-9]{2}-[0-9]{1,2}-[0-9]{1,2}$')
+          && d.day.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}$')
+          && d.time.matches('^[0-9]{1,2}:[0-9]{2} (AM|PM)$')
+          // dateKey months count from 0, day months count from 1.
+          && key[0] == day[0]
+          && int(key[1]) + 1 == int(day[1])
+          && int(key[2]) == int(day[2])
+          && d.createdAt == request.time;
+      }
+      allow read: if true;
+      allow create: if isSwimAdmin() || (validSlot() && bookingIsOpen());
+      allow update, delete: if isSwimAdmin();
+    }
+
+    // Knowing the long random familyId is what grants access. It is only ever given to the
+    // family itself (on their device and in their confirmation email) and can't be listed.
+    match /swimFamilies/{familyId}/swimBookings/{bookingId} {
+      function validBooking() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['dateKey', 'time', 'cancelled', 'createdAt', 'parentName', 'email',
+            'phone', 'swimmer1Name', 'swimmer1Birthday', 'swimmer2Name', 'swimmer2Birthday',
+            'lessonType', 'price', 'poolId'])
+          && d.cancelled == false
+          && d.createdAt == request.time
+          && shortText(d.parentName, 200) && shortText(d.email, 200) && shortText(d.phone, 40)
+          && shortText(d.swimmer1Name, 200) && shortText(d.swimmer1Birthday, 20)
+          && shortText(d.get('swimmer2Name', ''), 200) && shortText(d.get('swimmer2Birthday', ''), 20)
+          && shortText(d.poolId, 100)
+          && ((d.lessonType == 'private' && d.price == 40) || (d.lessonType == 'group' && d.price == 70));
+      }
+      // The matching slot has to be taken in the same save as the booking.
+      function takesSlot() {
+        let d = request.resource.data;
+        return getAfter(/databases/$(database)/documents/swimSlots/$(d.dateKey + '_' + d.time)).data.createdAt == request.time;
+      }
+      allow read: if familyId.size() >= 32 || isSwimAdmin();
+      allow create: if isSwimAdmin()
+        || (familyId.size() >= 32 && validBooking() && takesSlot() && bookingIsOpen());
+      allow update, delete: if isSwimAdmin();
+    }
+
+    // Lets the admin dashboard load every family's bookings at once.
+    match /{path=**}/swimBookings/{bookingId} {
+      allow read: if isSwimAdmin();
+    }
+  }
+}

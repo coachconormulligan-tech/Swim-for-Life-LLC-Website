@@ -179,3 +179,16 @@ footer { background: #0f172a; color: #94a3b8; text-align: center; padding: 2rem;
 .last-day-note { font-size: 0.6rem; color: #b91c1c; margin-top: 4px; font-weight: 700; line-height: 1.1; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 640px) { .calendar-container, .admin-scheduling { padding: 1rem; border-radius: 16px; } .calendar-header h3 { font-size: 1.25rem; } .day-cell { min-height: 60px; padding: 4px; min-width: 0; overflow: hidden; overflow-wrap: anywhere; } .day-cell > div[style] { font-size: 0.55rem !important; line-height: 1.1; } .day-number { font-size: 0.75rem; } .slot-bar { height: 4px; } .weekday { font-size: 0.7rem; padding: 0.5rem 0; } .btn-row { flex-direction: column; } .btn { padding: 1rem 1.5rem; } .booking-type-toggle { flex-direction: column; } .legend { gap: 1rem; } .form-group { min-width: 0; } .form-input, .form-select { font-size: 16px; padding: 0.875rem 1rem; min-height: 52px; min-width: 0; } .form-input[type="email"] { min-height: 52px; letter-spacing: -0.01em; } .calendar-container { padding: 0.75rem; } .booking-panel, .reschedule-panel { padding: 0.875rem; min-width: 0; overflow: hidden; } .confirm-row { flex-direction: column; gap: 0.25rem; } .confirm-value { text-align: left; } .lookup-row { flex-direction: column; align-items: stretch; } input[type="date"].form-input { width: 100% !important; max-width: 100% !important; min-width: 0 !important; -webkit-appearance: none; appearance: none; display: block; } }
+
+.calendar-notice { text-align: center; color: #475569; background: white; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.5rem; max-width: 560px; margin: 0 auto; line-height: 1.6; }
+.calendar-notice a { color: #1e40af; font-weight: 600; }
+.admin-notice { background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; line-height: 1.5; }
+.admin-notice .btn { margin-top: 0.75rem; }
+.booking-error { background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; border-radius: 10px; padding: 1rem; margin-bottom: 1.5rem; line-height: 1.5; }
+
+/* Price cards and calendar days are buttons, so undo the browser's button styling */
+button.price-card { width: 100%; font: inherit; color: inherit; text-align: center; }
+button.day-cell { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; min-width: 0; font: inherit; color: inherit; text-align: left; }
+:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+.modal:focus { outline: none; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }

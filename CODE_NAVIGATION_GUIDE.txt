@@ -178,8 +178,17 @@ bookings.js holds all code that reads or writes bookings:
   swimFamilies    private; each family's lessons, under a long random family id
   swimLessons     settings, pools, notes, payments (admin-only except settings/pools)
 
-The family id works like a password. It is kept on the parent's device and sent as a
-private link inside {{upcoming_lessons}} in the confirmation email.
+  swimSlotOwners  private; lets the rules check that a family only frees its own times
+
+The family id works like a password. It is kept on the parent's device and sent as the
+button link in emails. With it, a family can reschedule or cancel its own lessons until
+24 hours before they start. firestore.rules enforces that limit.
+
+EMAILS (emails.js, email-template-parent.html, email-template-coach.html)
+All email wording is in emails.js. The two templates are the designs, pasted into EmailJS
+with the subject set to {{subject}}:
+  email-template-parent.html  ->  template_8urgsqv
+  email-template-coach.html   ->  template_bj30128
 
 firestore.rules is a reference copy. Changing it does nothing until the same rules are
 published in the Firebase console (Firestore Database -> Rules).

@@ -1,4 +1,61 @@
-    const SwimLessonCalendar = ({ preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, familySchedule, openedFamilyLink, forgetFamily, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson }) => {
+    const dayLabel = (dateKey) => { const [y, m, d] = dateKey.split('-').map(Number); return new Date(y, m, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }); };
+
+    // Lets a family move one of its lessons to an open time, or confirm cancelling it.
+    const ChangeLessonDialog = ({ changing, getOpenTimes, finishChange, onClose }) => {
+        const { action, item } = changing;
+        const isMove = action === 'move';
+        const [dateKey, setDateKey] = useState('');
+        const [time, setTime] = useState('');
+        const [isSaving, setIsSaving] = useState(false);
+        const [error, setError] = useState('');
+        const openTimes = (key) => { const [y, m, d] = key.split('-').map(Number); return getOpenTimes(y, m, d, item.poolId || null); };
+        const openDays = [];
+        if (isMove) {
+            const day = new Date();
+            for (let i = 0; i < 300; i++) {
+                day.setDate(day.getDate() + 1);
+                const key = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`;
+                if (openTimes(key).length > 0) openDays.push(key);
+            }
+        }
+        const times = dateKey ? openTimes(dateKey) : [];
+        const chosenTime = times.includes(time) ? time : '';
+
+        const save = async () => {
+            if (isSaving) return;
+            setIsSaving(true);
+            setError('');
+            try { await finishChange(isMove ? { dateKey, time: chosenTime } : null); }
+            catch (e) {
+                console.error('Change failed:', e);
+                setIsSaving(false);
+                setError(e instanceof SwimBookings.SlotTakenError
+                    ? 'Someone else just took that time. Your lesson has not moved. Please choose another.'
+                    : 'We could not make this change, so your lesson is still as it was. Please try again, or call 919-695-1534.');
+            }
+        };
+
+        return (
+            <Dialog label={isMove ? 'Reschedule lesson' : 'Cancel lesson'} onEscape={() => { if (!isSaving) onClose(); }}>
+                <h4 className={isMove ? '' : 'danger'}>{isMove ? 'Reschedule lesson' : 'Cancel this lesson?'}</h4>
+                <p style={{marginBottom: '1rem', lineHeight: 1.5}}><strong>{item.swimmerNames}</strong><br/>{dayLabel(item.dateKey)} at {item.time}{item.poolName && <><br/>{item.poolName}</>}</p>
+                {isMove && openDays.length === 0 && <p>There are no other open times right now. Please call or text 919-695-1534.</p>}
+                {isMove && openDays.length > 0 && (
+                    <>
+                        <div className="form-group"><label htmlFor="move-day">New day</label><select id="move-day" className="form-select" value={dateKey} disabled={isSaving} onChange={(e) => { setDateKey(e.target.value); setTime(e.target.value ? openTimes(e.target.value)[0] : ''); }}><option value="">Choose a day</option>{openDays.map(k => <option key={k} value={k}>{dayLabel(k)}</option>)}</select></div>
+                        <div className="form-group"><label htmlFor="move-time">New time</label><select id="move-time" className="form-select" value={chosenTime} disabled={!dateKey || isSaving} onChange={(e) => setTime(e.target.value)}>{!chosenTime && <option value="">{dateKey ? 'Choose a time' : 'Choose a day first'}</option>}{times.map(t => <option key={t} value={t}>{t}</option>)}</select></div>
+                    </>
+                )}
+                {error && <p className="booking-error" role="alert" style={{marginBottom: 0}}>{error}</p>}
+                <div className="btn-row">
+                    {(!isMove || openDays.length > 0) && <button type="button" onClick={save} disabled={isSaving || (isMove && !chosenTime)} className={`btn ${isMove ? 'btn-success' : 'btn-danger'}`}>{isSaving ? 'Saving…' : isMove ? 'Move lesson' : 'Yes, cancel it'}</button>}
+                    <button type="button" onClick={onClose} disabled={isSaving} className="btn btn-secondary">Keep it as it is</button>
+                </div>
+            </Dialog>
+        );
+    };
+
+    const SwimLessonCalendar = ({ preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, changeLesson, getOpenTimes, familySchedule, openedFamilyLink, forgetFamily, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson }) => {
         const [selectedPool, setSelectedPool] = useState('');
         const [currentDate, setCurrentDate] = useState(() => { const f = getFirstAvailableDate(); return new Date(f.getFullYear(), f.getMonth(), 1); });
         const [selectedDate, setSelectedDate] = useState(null);
@@ -85,6 +142,22 @@
         const hasFamily = Object.keys(familySchedule.booked).length > 0;
         const myLessons = getUpcomingLessons(familySchedule.booked, familySchedule.cancelled, pools);
         useEffect(() => { if (openedFamilyLink) setShowMyLessons(true); }, [openedFamilyLink]);
+
+        // Rescheduling and cancelling from the family's own list
+        const [changing, setChanging] = useState(null); // { action: 'move' or 'cancel', item }
+        const [changeResult, setChangeResult] = useState('');
+        const finishChange = async (to) => {
+            const { action, item } = changing;
+            const from = { dateKey: item.dateKey, time: item.time };
+            await changeLesson({ ...item.lesson, ...from }, to);
+            setChanging(null);
+            const done = action === 'move'
+                ? `Moved to ${dayLabel(to.dateKey)} at ${to.time}.`
+                : `The lesson on ${dayLabel(from.dateKey)} at ${from.time} is cancelled.`;
+            setChangeResult(done);
+            const sent = await LessonEmails.tellBoth(action === 'move' ? 'rescheduled' : 'cancelled', { lesson: item.lesson, familyId: item.lesson.familyId, from, to, slots: [from], pools });
+            setChangeResult(`${done} ${sent ? "We've emailed you a confirmation." : 'The change is saved, but the confirmation email could not be sent.'}`);
+        };
 
         // Offer to fill the form in with this family's saved details
         const lookupFamily = () => {
@@ -368,83 +441,11 @@
 
         const handleBookClick = () => { if (!selectedDate || !selectedTime) return; if (!validateEmail(formData.email)) { setFormErrors(e => ({...e, email: 'Please enter a valid email'})); return; } if (!validatePhone(formData.phone)) { setFormErrors(e => ({...e, phone: 'Please enter a valid phone number'})); return; } setShowConfirmModal(true); };
 
-        // Send booking confirmation emails
-        const sendBookingEmails = (lessonInfo, bookedDates) => {
-            const swimmerInfo = lessonInfo.lessonType === 'group'
-                ? `${lessonInfo.swimmer1Name} (Age: ${calculateAge(lessonInfo.swimmer1Birthday)})\n${lessonInfo.swimmer2Name} (Age: ${calculateAge(lessonInfo.swimmer2Birthday)})`
-                : `${lessonInfo.swimmer1Name} (Age: ${calculateAge(lessonInfo.swimmer1Birthday)})`;
-
-            const lessonDatesFormatted = bookedDates.map((d, i) => {
-                const date = new Date(d.year, d.month, d.day);
-                const dateStr = date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-                return `${i + 1}. ${dateStr} at ${d.time}`;
-            }).join('\n');
-
-            const totalLessons = bookedDates.length;
-            const pricePerLesson = lessonInfo.price;
-            const totalPrice = totalLessons * pricePerLesson;
-            const lessonTypeDisplay = lessonInfo.lessonType === 'private' ? 'Private (1 swimmer)' : 'Group (2 swimmers)';
-
-            const poolObj = pools && lessonInfo.poolId ? pools.find(p => p.id === lessonInfo.poolId) : null;
-            const poolName = poolObj ? poolObj.name : '';
-            const poolAddress = poolObj ? (poolObj.address || '') : '';
-
-            // The customer email has two sections: the lesson(s) just booked in this
-            // transaction, and the swimmer's (or swimmer pair's) FULL upcoming schedule —
-            // restricted to that swimmer, not every sibling under the same parent email.
-            // The new dates may or may not have reached `familySchedule` yet, so leave them out
-            // of what it returns and add them by hand.
-            const swimmerNames = [lessonInfo.swimmer1Name, lessonInfo.swimmer2Name];
-            const priorUpcoming = getUpcomingLessonsForSwimmers(swimmerNames, familySchedule.booked, familySchedule.cancelled, pools)
-                .filter(l => !bookedDates.some(d => l.dateKey === `${d.year}-${d.month}-${d.day}` && l.time === d.time));
-            const newAsUpcoming = bookedDates.map(d => ({
-                date: new Date(d.year, d.month, d.day),
-                dateKey: `${d.year}-${d.month}-${d.day}`,
-                time: d.time,
-                lessonType: lessonInfo.lessonType,
-                poolName
-            }));
-            const allUpcoming = [...priorUpcoming, ...newAsUpcoming].sort((a, b) => a.date - b.date || a.time.localeCompare(b.time));
-            const upcomingFormatted = withFamilyLink(formatUpcomingLessonsList(allUpcoming), familyIdRef.current);
-
-            // Customer email
-            const customerParams = {
-                parent_name: lessonInfo.parentName,
-                lesson_type: lessonTypeDisplay,
-                total_lessons: totalLessons,
-                price_per_lesson: `$${pricePerLesson}`,
-                swimmer_info: swimmerInfo,
-                newly_booked_lessons: lessonDatesFormatted,
-                upcoming_lessons: upcomingFormatted,
-                parent_email: lessonInfo.email,
-                pool_name: poolName,
-                pool_address: poolAddress
-            };
-
-            // Admin email
-            const adminParams = {
-                parent_name: lessonInfo.parentName,
-                parent_email: lessonInfo.email,
-                parent_phone: lessonInfo.phone,
-                lesson_type: lessonTypeDisplay,
-                total_lessons: totalLessons,
-                total_price: `$${totalPrice}`,
-                swimmer_info: swimmerInfo,
-                lesson_dates: lessonDatesFormatted,
-                pool_name: poolName,
-                pool_address: poolAddress
-            };
-            
-            // Send customer email
+        // Tell the family and Coach Conor what was booked (see emails.js)
+        const sendBookingEmails = async (lessonInfo, bookedDates) => {
             setEmailFailed(false);
-            emailjs.send('service_m2kd61t', 'template_8urgsqv', customerParams)
-                .then(() => console.log('Customer email sent'))
-                .catch(err => { console.error('Customer email failed:', err); setEmailFailed(true); });
-            
-            // Send admin email
-            emailjs.send('service_m2kd61t', 'template_bj30128', adminParams)
-                .then(() => console.log('Admin email sent'))
-                .catch(err => console.error('Admin email failed:', err));
+            const slots = bookedDates.map(d => ({ dateKey: `${d.year}-${d.month}-${d.day}`, time: d.time }));
+            setEmailFailed(!(await LessonEmails.tellBoth('booked', { lesson: lessonInfo, familyId: familyIdRef.current, slots, pools })));
         };
 
         // Generate ICS content string
@@ -702,7 +703,7 @@ END:VEVENT
                         onClick={() => setShowMyLessons(s => !s)}
                         style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', fontWeight: 600, color: '#1e40af', fontSize: '0.9rem', width: '100%', background: 'none', border: 'none', padding: 0, textAlign: 'left', fontFamily: 'inherit'}}
                     >
-                        <span>Already booked? See your upcoming lessons</span>
+                        <span>Already booked? See or change your lessons</span>
                         <span style={{fontSize: '0.8rem', color: '#64748b'}}>{showMyLessons ? '▲ Hide' : '▼ Show'}</span>
                     </button>
                     {showMyLessons && (
@@ -713,12 +714,21 @@ END:VEVENT
                             {hasFamily && myLessons.length === 0 && (
                                 <p style={{color: '#475569', fontSize: '0.875rem'}}>You have no upcoming lessons.</p>
                             )}
+                            <div role="status">{changeResult && <p className="my-lesson-result">{changeResult}</p>}</div>
                             {myLessons.length > 0 && (
                                 <div style={{marginTop: '0.75rem', background: 'white', borderRadius: '8px', padding: '0.75rem 1rem', border: '1px solid #e2e8f0'}}>
                                     {myLessons.map((l, i) => (
-                                        <div key={i} style={{display: 'flex', justifyContent: 'space-between', padding: '0.4rem 0', borderBottom: i < myLessons.length - 1 ? '1px solid #f1f5f9' : 'none', fontSize: '0.875rem'}}>
-                                            <span style={{color: '#1e293b'}}>{l.swimmerNames}</span>
-                                            <span style={{color: '#64748b'}}>{l.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })} at {l.time}{l.poolName ? ` — ${l.poolName}` : ''}</span>
+                                        <div key={l.lesson.id} className="my-lesson">
+                                            <div>
+                                                <div className="my-lesson-when">{dayLabel(l.dateKey)} at {l.time}</div>
+                                                <div className="my-lesson-who">{l.swimmerNames}{l.poolName ? `, ${l.poolName}` : ''}</div>
+                                            </div>
+                                            {SwimBookings.canChangeOnline(l.dateKey, l.time) ? (
+                                                <div className="my-lesson-actions">
+                                                    <button type="button" aria-label={`Reschedule ${dayLabel(l.dateKey)} at ${l.time}`} onClick={() => { setChangeResult(''); setChanging({ action: 'move', item: l }); }}>Reschedule</button>
+                                                    <button type="button" className="cancel" aria-label={`Cancel ${dayLabel(l.dateKey)} at ${l.time}`} onClick={() => { setChangeResult(''); setChanging({ action: 'cancel', item: l }); }}>Cancel</button>
+                                                </div>
+                                            ) : <div className="my-lesson-late">Less than 24 hours away. To change it, call <a href="tel:+19196951534">919-695-1534</a>.</div>}
                                         </div>
                                     ))}
                                 </div>
@@ -729,6 +739,7 @@ END:VEVENT
                         </div>
                     )}
                 </div>
+                {changing && <ChangeLessonDialog {...{changing, getOpenTimes, finishChange}} onClose={() => setChanging(null)} />}
                 {bookingError && <div className="booking-error" role="alert" ref={errorRef}>{bookingError}</div>}
 
                 {/* Pool selector — must be chosen before date/time */}

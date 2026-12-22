@@ -70,7 +70,7 @@ const getUpcomingLessons = (bookedLessons, cancelledLessons, pools, include = ()
                 time: lesson.time,
                 lessonType: lesson.lessonType,
                 swimmerNames,
-                familyId: lesson.familyId,
+                lesson,
                 poolId: lesson.poolId || '',
                 poolName: poolObj ? poolObj.name : '',
                 poolAddress: poolObj ? (poolObj.address || '') : ''
@@ -81,24 +81,10 @@ const getUpcomingLessons = (bookedLessons, cancelledLessons, pools, include = ()
 };
 
 // The same list restricted to lessons where ANY of the given swimmer names appears, so a
-// sibling's separate lessons stay out. Powers the confirmation email's "All Upcoming" section.
+// sibling's separate lessons stay out. Used when emailing a family its link.
 const getUpcomingLessonsForSwimmers = (swimmerNames, bookedLessons, cancelledLessons, pools) => {
     const namesLower = (swimmerNames || []).filter(Boolean).map(n => n.toLowerCase().trim());
     if (namesLower.length === 0) return [];
     const isListed = (name) => !!name && namesLower.includes(name.toLowerCase().trim());
     return getUpcomingLessons(bookedLessons, cancelledLessons, pools, l => isListed(l.swimmer1Name) || isListed(l.swimmer2Name));
 };
-
-// Format a getUpcomingLessons()/getUpcomingLessonsForSwimmers() list into the
-// multi-line string used by the confirmation email's lesson-list sections.
-const formatUpcomingLessonsList = (lessons) => lessons.map((l, i) => {
-    const dateStr = l.date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-    const poolSuffix = l.poolName ? ` — ${l.poolName}` : '';
-    return `${i + 1}. ${dateStr} at ${l.time}${poolSuffix}`;
-}).join('\n');
-
-// Added under the lesson list in the confirmation email. It travels inside the existing
-// {{upcoming_lessons}} field, so the EmailJS template doesn't need to change.
-const withFamilyLink = (text, familyId) => familyId
-    ? `${text}\n\nSee your lessons any time (private link, please don't share):\n${SwimBookings.familyLink(familyId)}`
-    : text;

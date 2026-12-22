@@ -192,3 +192,17 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 :focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
 .modal:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
+
+/* A family's own lessons */
+.my-lesson { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1rem; padding: 0.75rem 0; border-bottom: 1px solid #e2e8f0; font-size: 0.9rem; }
+.my-lesson:last-child { border-bottom: none; }
+.my-lesson-when { color: #1e293b; font-weight: 600; }
+.my-lesson-who, .my-lesson-late { color: #475569; font-size: 0.85rem; }
+.my-lesson-late a { color: #1e40af; font-weight: 600; }
+.my-lesson-actions { display: flex; gap: 0.5rem; }
+.my-lesson-actions button { min-height: 44px; padding: 0 1rem; border-radius: 8px; border: 1px solid #1e40af; background: white; color: #1e40af; font: inherit; font-weight: 600; font-size: 0.875rem; cursor: pointer; }
+.my-lesson-actions button:hover { background: #eff6ff; }
+.my-lesson-actions button.cancel { border-color: #b91c1c; color: #b91c1c; }
+.my-lesson-actions button.cancel:hover { background: #fef2f2; }
+.my-lesson-result { background: #ecfdf5; color: #065f46; border-radius: 8px; padding: 0.75rem 1rem; font-size: 0.9rem; line-height: 1.5; }
+.family-change { color: #92400e; font-size: 0.75rem; font-weight: 600; margin-bottom: 0.25rem; }

@@ -7,6 +7,7 @@ rules_version = '2';
 // website, keep them, and add only the Swim for Life blocks below.
 //
 //   swimSlots/{slotId}                          public: which date+times are taken, nothing else
+//   swimSlotOwners/{slotId}                     private: which booking holds each slot
 //   swimFamilies/{familyId}/swimBookings/{id}   private: names, birthdays, contact details
 //   swimLessons/{docId}                         settings and pools (public), the rest admin-only
 service cloud.firestore {
@@ -25,6 +26,29 @@ service cloud.firestore {
 
     function shortText(value, max) {
       return value is string && value.size() <= max;
+    }
+
+    // When a lesson starts, reading its time as Eastern Daylight Time. (In winter this is an
+    // hour early, which only makes the 24-hour limit slightly stricter.)
+    function lessonStart(dateKey, time) {
+      let day = dateKey.split('-');
+      let half = time.split(' ');
+      let clock = half[0].split(':');
+      return timestamp.date(int(day[0]), int(day[1]) + 1, int(day[2]))
+        + duration.time(int(clock[0]) % 12 + (half[1] == 'PM' ? 12 : 0) + 4, int(clock[1]), 0, 0);
+    }
+
+    function slotTakenInThisSave(slotId) {
+      return getAfter(/databases/$(database)/documents/swimSlots/$(slotId)).data.createdAt == request.time;
+    }
+
+    // True when the family holding this slot is, in the same save, cancelling the lesson in
+    // it or moving that lesson elsewhere. Those changes are checked under swimBookings.
+    function freedByItsFamily(slotId) {
+      let owner = get(/databases/$(database)/documents/swimSlotOwners/$(slotId)).data;
+      let lesson = getAfter(/databases/$(database)/documents/swimFamilies/$(owner.familyId)/swimBookings/$(owner.bookingId)).data;
+      return lesson.changedAt == request.time
+        && (lesson.cancelled ? lesson.dateKey + '_' + lesson.time == slotId : lesson.get('movedFrom', '') == slotId);
     }
 
     match /swimLessons/{docId} {
@@ -51,7 +75,21 @@ service cloud.firestore {
       }
       allow read: if true;
       allow create: if isSwimAdmin() || (validSlot() && bookingIsOpen());
-      allow update, delete: if isSwimAdmin();
+      allow update: if isSwimAdmin();
+      allow delete: if isSwimAdmin() || freedByItsFamily(slotId);
+    }
+
+    // Lets the rules check who may free a slot. Holds family ids, so visitors can't read it.
+    match /swimSlotOwners/{slotId} {
+      function validOwner() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['familyId', 'bookingId'])
+          && shortText(d.familyId, 100) && shortText(d.bookingId, 100)
+          && slotTakenInThisSave(slotId);
+      }
+      allow read: if isSwimAdmin();
+      allow create, update: if isSwimAdmin() || validOwner();
+      allow delete: if isSwimAdmin() || freedByItsFamily(slotId);
     }
 
     // Knowing the long random familyId is what grants access. It is only ever given to the
@@ -72,13 +110,31 @@ service cloud.firestore {
       }
       // The matching slot has to be taken in the same save as the booking.
       function takesSlot() {
+        return slotTakenInThisSave(request.resource.data.dateKey + '_' + request.resource.data.time);
+      }
+      // A family may cancel a lesson or move it to a free time, up to 24 hours before it
+      // starts, giving up the old slot in the same save. Nothing else can be changed.
+      function validFamilyChange() {
+        let old = resource.data;
         let d = request.resource.data;
-        return getAfter(/databases/$(database)/documents/swimSlots/$(d.dateKey + '_' + d.time)).data.createdAt == request.time;
+        let changed = d.diff(old).affectedKeys();
+        let oldSlot = old.dateKey + '_' + old.time;
+        return old.cancelled == false
+          && d.changedAt == request.time
+          && lessonStart(old.dateKey, old.time) > request.time + duration.value(24, 'h')
+          && !existsAfter(/databases/$(database)/documents/swimSlots/$(oldSlot))
+          && ((changed.hasOnly(['cancelled', 'cancelledBy', 'changedAt'])
+                && d.cancelled == true && d.cancelledBy == 'family')
+            || (changed.hasOnly(['dateKey', 'time', 'movedFrom', 'changedAt'])
+                && d.movedFrom == oldSlot
+                && lessonStart(d.dateKey, d.time) > request.time
+                && takesSlot() && bookingIsOpen()));
       }
       allow read: if familyId.size() >= 32 || isSwimAdmin();
       allow create: if isSwimAdmin()
         || (familyId.size() >= 32 && validBooking() && takesSlot() && bookingIsOpen());
-      allow update, delete: if isSwimAdmin();
+      allow update: if isSwimAdmin() || (familyId.size() >= 32 && validFamilyChange());
+      allow delete: if isSwimAdmin();
     }
 
     // Lets the admin dashboard load every family's bookings at once.

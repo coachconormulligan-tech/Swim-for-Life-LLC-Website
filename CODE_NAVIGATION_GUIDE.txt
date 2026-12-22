@@ -16,6 +16,11 @@ App.js              - Main App component: state, admin dashboard, routing
 AdminSchedulingPanel.js - Admin availability/scheduling settings component
 SwimLessonCalendar.js   - Customer-facing booking calendar component
 LessonsPage.js      - The separate page (?lessons) where a family sees, reschedules and cancels lessons
+build.js            - Compiles the site for publishing, so visitors' browsers don't have to
+.github/workflows/publish.yml - Tells GitHub to run build.js and publish after every push to main
+
+Opened on this computer, the site still compiles in the browser, so nothing needs to be
+installed or run to preview a change. Only the published copy is compiled.
 
 ================================================================
 FILE DETAILS

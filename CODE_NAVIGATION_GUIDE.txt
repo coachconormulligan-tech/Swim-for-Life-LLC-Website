@@ -17,7 +17,8 @@ AdminSchedulingPanel.js - Admin availability/scheduling settings component
 SwimLessonCalendar.js   - Customer-facing booking calendar component
 LessonsPage.js      - The separate page (?lessons) where a family sees, reschedules and cancels lessons
 build.js            - Compiles the site for publishing, so visitors' browsers don't have to
-.github/workflows/publish.yml - Tells GitHub to run build.js and publish after every push to main
+tests/              - Automatic tests (see TESTS at the end)
+.github/workflows/publish.yml - Tells GitHub to run build.js, then the tests, then publish, after every push to main
 
 Opened on this computer, the site still compiles in the browser, so nothing needs to be
 installed or run to preview a change. Only the published copy is compiled.
@@ -200,3 +201,20 @@ saveDraft in bookings.js. changes.js then sends each family one email.
 
 firestore.rules is a reference copy. Changing it does nothing until the same rules are
 published in the Firebase console (Firestore Database -> Rules).
+
+================================================================================
+TESTS (tests/)
+================================================================================
+After every push, GitHub uses the compiled site like a visitor would, in a hidden Chrome. If
+a test fails, nothing is published and the live site stays as it was. The Actions tab on GitHub
+says which test failed. To run them on this computer (about a minute):
+  python3 tests/run.py
+
+tests.js    the tests, in plain steps: rebooking a cancelled time, the last day of a pool's
+            dates, weekly booking conflicts, and one email per booking
+harness.js  the pretend database and email service, and the tools the tests use
+fakes.js    takes the place of Firebase and EmailJS on the page
+run.py      starts Chrome, cut off from the internet so nothing real can be saved or sent
+
+They find buttons and fields by their wording and ids, so renaming one that a test uses means
+changing it in tests/ too. They don't check firestore.rules or how emails look.

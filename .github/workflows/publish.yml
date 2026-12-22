@@ -1,4 +1,5 @@
-# Publishes the site after every push to main. build.js compiles it first.
+# Publishes the site after every push to main. build.js compiles it, then the tests try out the
+# compiled copy. If either one fails, it stops there and the live site stays as it was.
 name: Publish site
 on:
   push:
@@ -20,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: node build.js
+      - run: python3 tests/run.py _site
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

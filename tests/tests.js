@@ -1,0 +1,172 @@
+// The tests. Each one starts with an empty schedule, on Tuesday, June 1, 2027. Test Pool is open
+// June 7 to July 17 and offers 4:00, 3:30, 3:00 and 2:30 every day. See harness.js for the tools.
+
+// Checks that exactly one email went to the family and one to Coach Conor, and returns them.
+const oneEmailEach = async () => {
+    await until(() => world.emails.length >= 2, 'the emails');
+    await settle();
+    same(world.emails.map(e => e.to).sort(), ['coach', 'family'], 'There should be one email to the family and one to Coach Conor.');
+    const email = Object.fromEntries(world.emails.map(e => [e.to, e.fields]));
+    same(email.family.parent_email, 'smith@example.com', 'The family email went to the wrong address.');
+    return email;
+};
+const mentions = (email, text) => check(JSON.stringify(email).includes(text), `The email "${email.subject}" does not mention ${text}.`);
+const nothingYet = async (when) => {
+    await settle();
+    same(savedLessons('Amy'), [], `Nothing should be saved ${when}.`);
+    same(world.emails.length, 0, `Nothing should be emailed ${when}.`);
+};
+const isBooked = (page) => page.dialog('Your lessons are booked');
+const lessonRows = (page) => [...page.doc.querySelectorAll('.lessons-table tbody tr')].map(r => r.innerText);
+
+// ---- Rebooking a cancelled slot ----------------------------------------------------------
+test('A cancelled time can be booked again, and the new lesson is not cancelled', async () => {
+    const old = putLesson({ month: 7, day: 17, time: '4:00 PM' });
+    const visit = await Page.open();
+    await visit.window.SwimBookings.changeLesson(visit.window.db, old, null); // the first family cancels
+    await visit.book('July', 17, 'Single');
+    await isBooked(visit);
+    same(savedLessons('Amy'), ['July 17 4:00 PM'], 'The new lesson was not saved correctly.');
+    same(savedLessons('Zoe Jones'), ['July 17 4:00 PM (cancelled)'], 'The old lesson should stay cancelled.');
+    visit.close();
+
+    world.admin = true;
+    const dashboard = await Page.open('?admin');
+    const row = await until(() => lessonRows(dashboard).find(r => r.includes('Amy')), 'the new lesson on the dashboard');
+    check(!row.includes('Cancelled'), 'The dashboard shows the new lesson as cancelled.');
+});
+
+test('A lesson Coach Conor adds at a cancelled time is not cancelled', async () => {
+    putLesson({ month: 7, day: 17, time: '4:00 PM', cancelled: true });
+    world.admin = true;
+    const page = await Page.open('?admin');
+    await page.click('Students');
+    (await until(() => [...page.doc.querySelectorAll('#app-root div')].filter(d => d.style.cursor === 'pointer' && d.innerText.includes('Zoe Jones')).pop(), 'Zoe Jones in the student list')).click();
+    await page.click('+ Add Lesson');
+    await page.fill('.modal input[type=date]', '2027-07-17');
+    await page.fill('.modal select:has(option[value="pool-a"])', POOL);
+    await page.fill('.modal select:has(option[value="4:00 PM"])', '4:00 PM');
+    await page.click('Save Lesson');
+    same(savedLessons(), ['July 17 4:00 PM (cancelled)'], 'Nothing should be saved before Done is clicked.');
+    await page.click('Done', '.done-bar');
+    await until(() => savedLessons().includes('July 17 4:00 PM'), 'the new lesson to be saved');
+    await page.click('Upcoming Lessons');
+    const rows = await until(() => { const r = lessonRows(page); return r.some(t => t.includes('Zoe')) && r; }, 'the new lesson on the dashboard');
+    check(rows.length === 1 && !rows[0].includes('Cancelled'), `The dashboard should show one active lesson, but shows: ${rows.join(' / ')}`);
+});
+
+// ---- The last day of a pool's dates --------------------------------------------------------
+test('The last day of the pool dates can be booked, and the day after cannot', async () => {
+    const page = await Page.open();
+    await page.openCalendar('July');
+    check(!page.day('July', 17).disabled, 'July 17, the last day, cannot be picked.');
+    check(page.day('July', 17).innerText.includes('Last day of lessons'), 'July 17 is not marked as the last day.');
+    check(page.day('July', 18).disabled, 'July 18, after the last day, can be picked.');
+    page.close();
+    const visit = await Page.open();
+    await visit.book('July', 17, 'Single');
+    await isBooked(visit);
+    same(savedLessons(), ['July 17 4:00 PM'], 'The lesson on the last day was not saved.');
+});
+
+test('Weekly lessons run through the last day', async () => {
+    const page = await Page.open();
+    await page.book('July', 3, 'Weekly');
+    await isBooked(page);
+    same(savedLessons(), ['July 3 4:00 PM', 'July 10 4:00 PM', 'July 17 4:00 PM'], 'The wrong weeks were booked.');
+});
+
+// ---- Weekly booking conflicts --------------------------------------------------------------
+test('With a conflict, nothing is saved or emailed until the final Book button', async () => {
+    putSlot(7, 10, '4:00 PM');
+    const page = await Page.open();
+    await page.book('July', 3, 'Weekly');
+    const conflicts = await page.dialog('Scheduling conflicts');
+    same([...conflicts.querySelectorAll('.conflict-date')].map(d => d.innerText), ['7/10/2027'], 'The wrong dates are listed as conflicts.');
+    await nothingYet('while a conflict is waiting');
+    await page.click('Reschedule Conflicts');
+    await page.click('Use This Time');
+    await page.dialog('Book these lessons');
+    await nothingYet('before the final Book button');
+
+    await page.click('Book These 3 Lessons');
+    await isBooked(page);
+    same(savedLessons(), ['July 3 4:00 PM', 'July 10 3:30 PM', 'July 17 4:00 PM'], 'The wrong lessons were booked.');
+    same(world.database.saves.length, 1, 'All the weeks should be saved together, all or nothing.');
+    const { family, coach } = await oneEmailEach();
+    ['July 3, 2027 at 4:00 PM', 'July 10, 2027 at 3:30 PM', 'July 17, 2027 at 4:00 PM'].forEach(t => { mentions(family, t); mentions(coach, t); });
+});
+
+test('Skipping a conflict books only the other weeks', async () => {
+    putSlot(7, 10, '4:00 PM');
+    const page = await Page.open();
+    await page.book('July', 3, 'Weekly');
+    await page.dialog('Scheduling conflicts');
+    await page.click('Skip All');
+    await page.click('Book These 2 Lessons');
+    await isBooked(page);
+    same(savedLessons(), ['July 3 4:00 PM', 'July 17 4:00 PM'], 'The wrong lessons were booked.');
+    await oneEmailEach();
+});
+
+test('Leaving with a conflict unsettled books and emails nothing', async () => {
+    putSlot(7, 10, '4:00 PM');
+    const page = await Page.open();
+    await page.book('July', 3, 'Weekly');
+    await page.dialog('Scheduling conflicts');
+    page.close();
+    await nothingYet('after leaving');
+});
+
+test('If someone takes one of the weeks first, nothing is booked until that is settled', async () => {
+    putSlot(7, 10, '4:00 PM');
+    const page = await Page.open();
+    await page.book('July', 3, 'Weekly');
+    await page.dialog('Scheduling conflicts');
+    await page.click('Skip All');
+    await page.dialog('Book these lessons');
+    putSlot(7, 17, '4:00 PM'); // booked by someone else, and this page hasn't heard yet
+    await page.click('Book These 2 Lessons');
+    await until(() => page.text.includes('Someone else just booked Saturday, July 17 at 4:00 PM'), 'the family to be told');
+    await nothingYet('when one of the times was just taken');
+
+    world.database.notify();
+    await page.click('Use This Time');
+    await page.click('Book These 2 Lessons');
+    await isBooked(page);
+    same(savedLessons(), ['July 3 4:00 PM', 'July 17 3:30 PM'], 'The wrong lessons were booked.');
+    await oneEmailEach();
+});
+
+// ---- One email per booking -----------------------------------------------------------------
+test('A single lesson sends one email to the family and one to Coach Conor', async () => {
+    const page = await Page.open();
+    await page.book('June', 15, 'Single');
+    await isBooked(page);
+    const { family, coach } = await oneEmailEach();
+    mentions(family, 'June 15, 2027 at 4:00 PM');
+    mentions(coach, 'June 15, 2027 at 4:00 PM');
+    page.close();
+    await settle();
+    same(world.emails.length, 2, 'Closing the page afterwards should not send anything more.');
+});
+
+test('Weekly lessons send one email with every date, not one per lesson', async () => {
+    const page = await Page.open();
+    await page.book('June', 15, 'Weekly');
+    await isBooked(page);
+    const { family, coach } = await oneEmailEach();
+    ['June 15', 'June 22', 'June 29', 'July 6', 'July 13'].forEach(d => { mentions(family, `${d}, 2027 at 4:00 PM`); mentions(coach, `${d}, 2027 at 4:00 PM`); });
+});
+
+test('Closing the page while the email is going out does not send it twice', async () => {
+    world.holdEmails = true;
+    const page = await Page.open();
+    await page.book('June', 15, 'Single');
+    await isBooked(page);
+    await until(() => world.emails.length >= 2, 'the emails');
+    page.close();
+    const again = await Page.open(); // and nothing is left over for the next visit
+    await oneEmailEach();
+    check(!again.window.ChangeEmails.family.isWaiting(), 'The next visit would send the email again.');
+});

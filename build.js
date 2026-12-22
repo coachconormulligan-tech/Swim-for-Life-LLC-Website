@@ -9,7 +9,7 @@ const vm = require('vm');
 const crypto = require('crypto');
 
 const OUT = '_site';
-const NOT_PUBLISHED = ['build.js', OUT]; // and anything starting with a dot
+const NOT_PUBLISHED = ['build.js', 'tests', OUT]; // and anything starting with a dot
 // The Babel file index.html asks for. If you change its version there, change this to match.
 const BABEL_SHA256 = '558a1f7f5ffe218499dcfe5e4fe28d8c890553131b2f718fd4c547be2e09c484';
 // What Babel does to a <script type="text/babel"> in the browser.

@@ -29,7 +29,6 @@
         const [bookingError, setBookingError] = useState('');
         const errorRef = React.useRef(null);
         const [emailFailed, setEmailFailed] = useState(false);
-        const familyIdRef = React.useRef(null); // family the lessons in this booking were saved under
 
         // Helper to get lesson times for a specific weekday (uses selected pool if set)
         const getLessonTimesForDay = (dayIndex) => {
@@ -319,7 +318,9 @@
             setIsSaving(true);
             setBookingError('');
             try {
-                familyIdRef.current = await bookLessons(dates.map(d => ({ dateKey: `${d.year}-${d.month}-${d.day}`, lesson: { ...lessonInfo, time: d.time } })));
+                const booked = await bookLessons(dates.map(d => ({ dateKey: `${d.year}-${d.month}-${d.day}`, lesson: { ...lessonInfo, time: d.time } })));
+                // The email waits until any conflicts are settled, or the family leaves (see changes.js).
+                ChangeEmails.family.hold(booked.map(l => ({ lesson: l, from: null, to: { dateKey: l.dateKey, time: l.time } })), undefined, pools);
                 return true;
             } catch (e) {
                 console.error('Booking failed:', e);
@@ -367,11 +368,12 @@
         const parentFullName = [formData.parentFirstName, formData.parentLastName].map(n => n.trim()).filter(Boolean).join(' ');
         const handleBookClick = () => { if (!selectedDate || !selectedTime) return; if (!validateEmail(formData.email)) { setFormErrors(e => ({...e, email: 'Please enter a valid email'})); return; } if (!validatePhone(formData.phone)) { setFormErrors(e => ({...e, phone: 'Please enter a valid phone number'})); return; } setShowConfirmModal(true); };
 
-        // Tell the family and Coach Conor what was booked (see emails.js)
-        const sendBookingEmails = async (lessonInfo, bookedDates) => {
+        // Tell the family and Coach Conor what was booked, except anything they were already told
+        // because the family left the page partway through its conflicts and came back.
+        const sendBookingEmails = async () => {
             setEmailFailed(false);
-            const slots = bookedDates.map(d => ({ dateKey: `${d.year}-${d.month}-${d.day}`, time: d.time }));
-            setEmailFailed(!(await LessonEmails.tellBoth('booked', { lesson: lessonInfo, familyId: familyIdRef.current, slots, pools })).family);
+            const { failed } = await ChangeEmails.family.send();
+            setEmailFailed(failed.length > 0);
         };
 
         // Generate ICS content string
@@ -444,7 +446,7 @@ END:VEVENT
                 setShowConfirmModal(false);
                 if (!saved) return;
                 if (syncStudentFromLesson) syncStudentFromLesson(lessonInfo);
-                sendBookingEmails(lessonInfo, singleDate);
+                sendBookingEmails();
                 showBookingSuccess(singleDate, lessonInfo);
                 setSelectedDate(null); setSelectedTime(''); resetForm();
             } else {
@@ -479,7 +481,7 @@ END:VEVENT
                     setConflictDates(conflicts); setCurrentConflictIndex(0); setShowConflictModal(true);
                 } else {
                     // No conflicts, send email and show success immediately
-                    sendBookingEmails(lessonInfo, bookedDates);
+                    sendBookingEmails();
                     showBookingSuccess(bookedDates, lessonInfo);
                     setSelectedDate(null); setSelectedTime(''); setReschedulingLessonInfo(null); resetForm();
                 }
@@ -491,7 +493,7 @@ END:VEVENT
                 // User chose to skip all conflicts - send email with just the non-conflict dates
                 if (pendingLessonInfo && pendingEmailDatesRef.current.length > 0) {
                     const sortedDates = [...pendingEmailDatesRef.current].sort((a, b) => new Date(a.year, a.month, a.day) - new Date(b.year, b.month, b.day));
-                    sendBookingEmails(pendingLessonInfo, sortedDates);
+                    sendBookingEmails();
                     showBookingSuccess(sortedDates, pendingLessonInfo);
                 }
                 pendingEmailDatesRef.current = [];
@@ -544,7 +546,7 @@ END:VEVENT
                 if (pendingLessonInfo && pendingEmailDatesRef.current.length > 0) {
                     // Sort dates chronologically
                     const sortedDates = [...pendingEmailDatesRef.current].sort((a, b) => new Date(a.year, a.month, a.day) - new Date(b.year, b.month, b.day));
-                    sendBookingEmails(pendingLessonInfo, sortedDates);
+                    sendBookingEmails();
                     showBookingSuccess(sortedDates, pendingLessonInfo);
                 }
                 pendingEmailDatesRef.current = [];
@@ -582,7 +584,7 @@ END:VEVENT
                 // All conflicts done (this one skipped) - send email with current dates
                 if (pendingLessonInfo && pendingEmailDatesRef.current.length > 0) {
                     const sortedDates = [...pendingEmailDatesRef.current].sort((a, b) => new Date(a.year, a.month, a.day) - new Date(b.year, b.month, b.day));
-                    sendBookingEmails(pendingLessonInfo, sortedDates);
+                    sendBookingEmails();
                     showBookingSuccess(sortedDates, pendingLessonInfo);
                 }
                 pendingEmailDatesRef.current = [];

@@ -352,13 +352,13 @@
         const mayLeave = () => !hasChanges || confirm('Leave without saving? The lesson changes you have not clicked Done for will be lost.');
 
         // Book lessons from the public calendar. `entries` is [{ dateKey, lesson }]; either all
-        // of them are saved or none are. Returns the family id, or throws if nothing was booked.
+        // of them are saved or none are. Returns the saved lessons, or throws if nothing was booked.
         const bookLessons = async (entries) => {
             if (!db || scheduleState !== 'ready') throw new Error('Schedule not loaded');
             const familyId = familyIds[0] || SwimBookings.newFamilyId();
-            await SwimBookings.createBookings(db, familyId, entries);
+            const booked = await SwimBookings.createBookings(db, familyId, entries);
             if (familyIds[0] !== familyId) setFamilyIds(SwimBookings.rememberFamily(familyId));
-            return familyId;
+            return booked;
         };
         // Saves a family's changes to its own lessons: [{ lesson, from, to }], `to` null to cancel.
         // Resolves to the same changes as { saved, conflicts, failed }: conflicts are those whose

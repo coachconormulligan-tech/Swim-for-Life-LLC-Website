@@ -102,10 +102,12 @@ var SwimBookings = (function () {
 
     // ---- Customer bookings ------------------------------------------------------------
     // Books every entry or none of them. Resolves only once the server has saved them.
-    // Throws SlotTakenError if someone else already has one of the times.
+    // Returns the lessons with their ids. Throws SlotTakenError if someone else already has one of
+    // the times.
     const createBookings = async (db, familyId, entries) => {
         const slots = entries.map(e => slotRef(db, slotId(e.dateKey, e.lesson.time)));
         const ids = entries.map(() => randomId(10));
+        const booked = entries.map((e, i) => ({ ...e.lesson, dateKey: e.dateKey, id: ids[i], familyId }));
         const takenAmong = (docs) => docs.filter(d => d.exists).map(d => d.data());
         try {
             await db.runTransaction(async tx => {
@@ -121,12 +123,13 @@ var SwimBookings = (function () {
             // A dropped connection can also hide a save that worked: if so, that's a success.
             if (!(e instanceof SlotTakenError)) {
                 const saved = await bookingRef(db, familyId, ids[0]).get({ source: 'server' }).catch(() => null);
-                if (saved && saved.exists) return;
+                if (saved && saved.exists) return booked;
             } else throw e;
             const taken = takenAmong(await Promise.all(slots.map(s => s.get({ source: 'server' }))).catch(() => []));
             if (taken.length) throw new SlotTakenError(taken);
             throw e;
         }
+        return booked;
     };
 
     // Lessons can be changed online until 24 hours before they start. Pool time is Eastern;

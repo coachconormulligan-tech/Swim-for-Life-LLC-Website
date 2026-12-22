@@ -261,9 +261,10 @@ var LessonEmails = (function () {
         };
     };
 
-    // `leaving` is for a page that is closing: the browser finishes sending after it is gone.
-    const deliver = async (template, fields, leaving) => {
-        if (!leaving) return emailjs.send(SERVICE, template, fields);
+    // Sent with `keepalive`, so the browser finishes sending even if the page is closed meanwhile.
+    // EmailJS's own send() can't do that; it is only for browsers without keepalive.
+    const deliver = async (template, fields) => {
+        if (!('keepalive' in Request.prototype)) return emailjs.send(SERVICE, template, fields);
         const response = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
             method: 'POST', keepalive: true, headers: { 'Content-type': 'application/json' },
             body: JSON.stringify({ user_id: EMAILJS_PUBLIC_KEY, service_id: SERVICE, template_id: template, template_params: fields })
@@ -272,9 +273,9 @@ var LessonEmails = (function () {
     };
     const toFamily = async (kind, info) => {
         if (!info.lesson.email) throw new Error('No email address for this family');
-        return deliver(TO_FAMILY, compose('parent', kind, info), info.leaving);
+        return deliver(TO_FAMILY, compose('parent', kind, info));
     };
-    const toCoach = async (kind, info) => deliver(TO_COACH, compose('coach', kind, info), info.leaving);
+    const toCoach = async (kind, info) => deliver(TO_COACH, compose('coach', kind, info));
 
     // For what a family does: tells them and Coach Conor. Resolves to who was told; whatever
     // they did is already saved either way.
@@ -287,9 +288,9 @@ var LessonEmails = (function () {
     // them: a family's changes are also sent to Coach Conor. `missed` is changes that a family
     // could not make because the time was taken; only the family hears about those. Resolves
     // like tellBoth.
-    const tellChanges = (changes, pools, by, { missed = [], leaving } = {}) => {
+    const tellChanges = (changes, pools, by, missed = []) => {
         const [{ lesson, from, to, before }] = [...changes, ...missed];
-        const info = { lesson, familyId: lesson.familyId, pools, leaving, by, missed, from, to, before, slots: [to || from] };
+        const info = { lesson, familyId: lesson.familyId, pools, by, missed, from, to, before, slots: [to || from] };
         const tell = (kind, extra) => by === 'family' && kind !== 'missed' ? tellBoth(kind, { ...info, ...extra })
             : toFamily(kind, { ...info, ...extra }).then(() => ({ family: true }), e => { console.error('Email to family failed:', e); return { family: false }; });
         if (changes.length === 0) return tell('missed');
@@ -303,5 +304,5 @@ var LessonEmails = (function () {
     // Whether an edit changed any detail that an email would show.
     const detailsChanged = (before, lesson, pools) => changeRows({ before, lesson, pools }).length > 0;
 
-    return { toFamily, tellBoth, tellChanges, detailsChanged };
+    return { toFamily, tellChanges, detailsChanged };
 })();

@@ -2,11 +2,12 @@
 // family's lessons go out as one email instead of one each.
 //   coach   what Coach Conor changed in the dashboard. Sent as soon as Done has saved it; kept
 //           only if sending fails, so Done can try again.
-//   family  what a family changed on its lessons page. Also sent as soon as Done has saved it,
-//           unless someone else had just booked one of the new times. Then it waits until the
-//           family has sorted that out, or leaves: closing the page (on a phone, also switching
-//           apps), or five minutes without doing anything. An email sent that way tells the
-//           family, but not Coach Conor, which changes did not go through.
+//   family  what a family booked, or changed on its lessons page. Also sent as soon as it is
+//           saved, unless some weeks of a weekly booking have conflicts, or someone else had just
+//           booked one of the new times. Then it waits until the family has sorted that out, or
+//           leaves: closing the page (on a phone, also switching apps), or five minutes without
+//           doing anything. An email sent that way tells the family, but not Coach Conor, which
+//           changes did not go through.
 // The list is kept on the device, so anything the browser couldn't send goes on the next visit.
 var ChangeEmails = (function () {
     const WAIT = 5 * 60 * 1000;
@@ -36,8 +37,9 @@ var ChangeEmails = (function () {
 
         // Adds changes, each { lesson, from, to, before }: `from` is null for a new lesson, `to`
         // is null for a cancelled one, and `before` is the lesson before its details were edited.
-        // `missed` is every change that is still not possible because the time was taken.
-        const hold = (changes, missed, pools) => {
+        // `missed` is every change that is still not possible because the time was taken; leave it
+        // out to keep the ones already waiting.
+        const hold = (changes, missed = read().missed, pools) => {
             heldHere = true;
             write({ changes: join(read().changes, changes, pools), missed, pools, at: Date.now(), tries: 0 });
         };
@@ -57,7 +59,7 @@ var ChangeEmails = (function () {
             const outcomes = [];
             for (const [i, batch] of batches.entries()) {
                 if (i > 0) await new Promise(r => setTimeout(r, 1100)); // EmailJS limits how fast emails go out
-                outcomes.push({ ...batch, ...(await LessonEmails.tellChanges(batch.changes, data.pools, by, { missed: batch.missed, leaving })) });
+                outcomes.push({ ...batch, ...(await LessonEmails.tellChanges(batch.changes, data.pools, by, batch.missed)) });
             }
             // If only one of a family's two emails failed, trying again would repeat the other.
             const again = outcomes.filter(o => !o.family && !o.coach);

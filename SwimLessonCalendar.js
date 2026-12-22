@@ -1,61 +1,4 @@
-    const dayLabel = (dateKey) => { const [y, m, d] = dateKey.split('-').map(Number); return new Date(y, m, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }); };
-
-    // Lets a family move one of its lessons to an open time, or confirm cancelling it.
-    const ChangeLessonDialog = ({ changing, getOpenTimes, finishChange, onClose }) => {
-        const { action, item } = changing;
-        const isMove = action === 'move';
-        const [dateKey, setDateKey] = useState('');
-        const [time, setTime] = useState('');
-        const [isSaving, setIsSaving] = useState(false);
-        const [error, setError] = useState('');
-        const openTimes = (key) => { const [y, m, d] = key.split('-').map(Number); return getOpenTimes(y, m, d, item.poolId || null); };
-        const openDays = [];
-        if (isMove) {
-            const day = new Date();
-            for (let i = 0; i < 300; i++) {
-                day.setDate(day.getDate() + 1);
-                const key = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`;
-                if (openTimes(key).length > 0) openDays.push(key);
-            }
-        }
-        const times = dateKey ? openTimes(dateKey) : [];
-        const chosenTime = times.includes(time) ? time : '';
-
-        const save = async () => {
-            if (isSaving) return;
-            setIsSaving(true);
-            setError('');
-            try { await finishChange(isMove ? { dateKey, time: chosenTime } : null); }
-            catch (e) {
-                console.error('Change failed:', e);
-                setIsSaving(false);
-                setError(e instanceof SwimBookings.SlotTakenError
-                    ? 'Someone else just took that time. Your lesson has not moved. Please choose another.'
-                    : 'We could not make this change, so your lesson is still as it was. Please try again, or call 919-695-1534.');
-            }
-        };
-
-        return (
-            <Dialog label={isMove ? 'Reschedule lesson' : 'Cancel lesson'} onEscape={() => { if (!isSaving) onClose(); }}>
-                <h4 className={isMove ? '' : 'danger'}>{isMove ? 'Reschedule lesson' : 'Cancel this lesson?'}</h4>
-                <p style={{marginBottom: '1rem', lineHeight: 1.5}}><strong>{item.swimmerNames}</strong><br/>{dayLabel(item.dateKey)} at {item.time}{item.poolName && <><br/>{item.poolName}</>}</p>
-                {isMove && openDays.length === 0 && <p>There are no other open times right now. Please call or text 919-695-1534.</p>}
-                {isMove && openDays.length > 0 && (
-                    <>
-                        <div className="form-group"><label htmlFor="move-day">New day</label><select id="move-day" className="form-select" value={dateKey} disabled={isSaving} onChange={(e) => { setDateKey(e.target.value); setTime(e.target.value ? openTimes(e.target.value)[0] : ''); }}><option value="">Choose a day</option>{openDays.map(k => <option key={k} value={k}>{dayLabel(k)}</option>)}</select></div>
-                        <div className="form-group"><label htmlFor="move-time">New time</label><select id="move-time" className="form-select" value={chosenTime} disabled={!dateKey || isSaving} onChange={(e) => setTime(e.target.value)}>{!chosenTime && <option value="">{dateKey ? 'Choose a time' : 'Choose a day first'}</option>}{times.map(t => <option key={t} value={t}>{t}</option>)}</select></div>
-                    </>
-                )}
-                {error && <p className="booking-error" role="alert" style={{marginBottom: 0}}>{error}</p>}
-                <div className="btn-row">
-                    {(!isMove || openDays.length > 0) && <button type="button" onClick={save} disabled={isSaving || (isMove && !chosenTime)} className={`btn ${isMove ? 'btn-success' : 'btn-danger'}`}>{isSaving ? 'Saving…' : isMove ? 'Move lesson' : 'Yes, cancel it'}</button>}
-                    <button type="button" onClick={onClose} disabled={isSaving} className="btn btn-secondary">Keep it as it is</button>
-                </div>
-            </Dialog>
-        );
-    };
-
-    const SwimLessonCalendar = ({ preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, changeLesson, getOpenTimes, familySchedule, openedFamilyLink, forgetFamily, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson }) => {
+    const SwimLessonCalendar = ({ preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, familySchedule, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson }) => {
         const [selectedPool, setSelectedPool] = useState('');
         const [currentDate, setCurrentDate] = useState(() => { const f = getFirstAvailableDate(); return new Date(f.getFullYear(), f.getMonth(), 1); });
         const [selectedDate, setSelectedDate] = useState(null);
@@ -82,7 +25,6 @@
         const pendingEmailDatesRef = React.useRef([]); // Track dates synchronously for email
         const [showSuccessModal, setShowSuccessModal] = useState(false);
         const [bookedDatesForCalendar, setBookedDatesForCalendar] = useState([]);
-        const [showMyLessons, setShowMyLessons] = useState(!!openedFamilyLink);
         const [isSaving, setIsSaving] = useState(false);
         const [bookingError, setBookingError] = useState('');
         const errorRef = React.useRef(null);
@@ -140,24 +82,6 @@
 
         // This family's lessons, known from their private link or from booking on this device.
         const hasFamily = Object.keys(familySchedule.booked).length > 0;
-        const myLessons = getUpcomingLessons(familySchedule.booked, familySchedule.cancelled, pools);
-        useEffect(() => { if (openedFamilyLink) setShowMyLessons(true); }, [openedFamilyLink]);
-
-        // Rescheduling and cancelling from the family's own list
-        const [changing, setChanging] = useState(null); // { action: 'move' or 'cancel', item }
-        const [changeResult, setChangeResult] = useState('');
-        const finishChange = async (to) => {
-            const { action, item } = changing;
-            const from = { dateKey: item.dateKey, time: item.time };
-            await changeLesson({ ...item.lesson, ...from }, to);
-            setChanging(null);
-            const done = action === 'move'
-                ? `Moved to ${dayLabel(to.dateKey)} at ${to.time}.`
-                : `The lesson on ${dayLabel(from.dateKey)} at ${from.time} is cancelled.`;
-            setChangeResult(done);
-            const sent = await LessonEmails.tellBoth(action === 'move' ? 'rescheduled' : 'cancelled', { lesson: item.lesson, familyId: item.lesson.familyId, from, to, slots: [from], pools });
-            setChangeResult(`${done} ${sent ? "We've emailed you a confirmation." : 'The change is saved, but the confirmation email could not be sent.'}`);
-        };
 
         // Offer to fill the form in with this family's saved details
         const lookupFamily = () => {
@@ -697,51 +621,7 @@ END:VEVENT
 
         return (
             <div className="calendar-container">
-                {/* Self-service "look up my upcoming lessons" — no booking flow needed */}
-                <div style={{background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '1rem', marginBottom: '1.5rem'}}>
-                    <button
-                        type="button"
-                        aria-expanded={showMyLessons}
-                        onClick={() => setShowMyLessons(s => !s)}
-                        style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', fontWeight: 600, color: '#1e40af', fontSize: '0.9rem', width: '100%', background: 'none', border: 'none', padding: 0, textAlign: 'left', fontFamily: 'inherit'}}
-                    >
-                        <span>Already booked? See or change your lessons</span>
-                        <span style={{fontSize: '0.8rem', color: '#64748b'}}>{showMyLessons ? '▲ Hide' : '▼ Show'}</span>
-                    </button>
-                    {showMyLessons && (
-                        <div style={{marginTop: '0.75rem'}}>
-                            {!hasFamily && (
-                                <p style={{color: '#475569', fontSize: '0.875rem', lineHeight: 1.5}}>Open the private link in your latest confirmation email to see your lessons here. No link? Ask <a href="mailto:coach.conor.mulligan@gmail.com" style={{color: '#1e40af', fontWeight: 600}}>Coach Conor</a> to send you a new confirmation.</p>
-                            )}
-                            {hasFamily && myLessons.length === 0 && (
-                                <p style={{color: '#475569', fontSize: '0.875rem'}}>You have no upcoming lessons.</p>
-                            )}
-                            <div role="status">{changeResult && <p className="my-lesson-result">{changeResult}</p>}</div>
-                            {myLessons.length > 0 && (
-                                <div style={{marginTop: '0.75rem', background: 'white', borderRadius: '8px', padding: '0.75rem 1rem', border: '1px solid #e2e8f0'}}>
-                                    {myLessons.map((l, i) => (
-                                        <div key={l.lesson.id} className="my-lesson">
-                                            <div>
-                                                <div className="my-lesson-when">{dayLabel(l.dateKey)} at {l.time}</div>
-                                                <div className="my-lesson-who">{l.swimmerNames}{l.poolName ? `, ${l.poolName}` : ''}</div>
-                                            </div>
-                                            {SwimBookings.canChangeOnline(l.dateKey, l.time) ? (
-                                                <div className="my-lesson-actions">
-                                                    <button type="button" aria-label={`Reschedule ${dayLabel(l.dateKey)} at ${l.time}`} onClick={() => { setChangeResult(''); setChanging({ action: 'move', item: l }); }}>Reschedule</button>
-                                                    <button type="button" className="cancel" aria-label={`Cancel ${dayLabel(l.dateKey)} at ${l.time}`} onClick={() => { setChangeResult(''); setChanging({ action: 'cancel', item: l }); }}>Cancel</button>
-                                                </div>
-                                            ) : <div className="my-lesson-late">Less than 24 hours away. To change it, call <a href="tel:+19196951534">919-695-1534</a>.</div>}
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                            {hasFamily && (
-                                <button onClick={() => { forgetFamily(); clearLookup(); }} style={{marginTop: '0.75rem', padding: 0, background: 'none', border: 'none', color: '#475569', textDecoration: 'underline', cursor: 'pointer', fontSize: '0.8rem', fontFamily: 'inherit'}}>Shared computer? Remove my details from this device</button>
-                            )}
-                        </div>
-                    )}
-                </div>
-                {changing && <ChangeLessonDialog {...{changing, getOpenTimes, finishChange}} onClose={() => setChanging(null)} />}
+                {hasFamily && <p className="lessons-link">Already booked? <a href="?lessons">See or change your lessons</a></p>}
                 {bookingError && <div className="booking-error" role="alert" ref={errorRef}>{bookingError}</div>}
 
                 {/* Pool selector — must be chosen before date/time */}
@@ -924,8 +804,8 @@ END:VEVENT
                         </div>
                         <div className="form-group"><label htmlFor="book-email">Email <span className="req">*</span></label><input id="book-email" autoComplete="email" required aria-invalid={!!formErrors.email} aria-describedby={formErrors.email ? 'book-email-error' : undefined} type="email" value={formData.email} onChange={(e) => { setFormData({...formData, email: e.target.value}); if (formErrors.email && validateEmail(e.target.value)) setFormErrors({...formErrors, email: null}); }} className={`form-input ${formErrors.email ? 'error' : ''}`} placeholder="example@email.com" />{formErrors.email && <div className="error-message" id="book-email-error" role="alert">{formErrors.email}</div>}</div>
                         <div className="form-group"><label htmlFor="book-phone">Phone Number <span className="req">*</span></label><input id="book-phone" autoComplete="tel" required aria-invalid={!!formErrors.phone} aria-describedby={formErrors.phone ? 'book-phone-error' : undefined} type="tel" value={formData.phone} onChange={(e) => { const f = formatPhoneNumber(e.target.value); setFormData({...formData, phone: f}); if (formErrors.phone && validatePhone(f)) setFormErrors({...formErrors, phone: null}); }} className={`form-input ${formErrors.phone ? 'error' : ''}`} placeholder="(555) 123-4567" />{formErrors.phone && <div className="error-message" id="book-phone-error" role="alert">{formErrors.phone}</div>}</div>
-                        <div className="section-divider"><div className="section-title">Swimmer 1 Information</div><div className="form-group"><label htmlFor="book-swimmer1">Swimmer Name <span className="req">*</span></label><input id="book-swimmer1" required type="text" value={formData.swimmer1Name} onChange={(e) => setFormData({...formData, swimmer1Name: e.target.value})} className="form-input" placeholder="Enter swimmer name" /></div><div className="form-group"><label htmlFor="book-birthday1">Swimmer Birthday <span className="req">*</span></label><input id="book-birthday1" required type="date" value={formData.swimmer1Birthday} onChange={(e) => setFormData({...formData, swimmer1Birthday: e.target.value})} className="form-input" />{formData.swimmer1Birthday && <div style={{fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem'}}>Age: {calculateAge(formData.swimmer1Birthday)}</div>}</div></div>
-                        {formData.lessonType === 'group' && <div className="section-divider"><div className="section-title">Swimmer 2 Information</div><div className="form-group"><label htmlFor="book-swimmer2">Swimmer Name <span className="req">*</span></label><input id="book-swimmer2" required type="text" value={formData.swimmer2Name} onChange={(e) => setFormData({...formData, swimmer2Name: e.target.value})} className="form-input" placeholder="Enter swimmer name" /></div><div className="form-group"><label htmlFor="book-birthday2">Swimmer Birthday <span className="req">*</span></label><input id="book-birthday2" required type="date" value={formData.swimmer2Birthday} onChange={(e) => setFormData({...formData, swimmer2Birthday: e.target.value})} className="form-input" />{formData.swimmer2Birthday && <div style={{fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem'}}>Age: {calculateAge(formData.swimmer2Birthday)}</div>}</div></div>}
+                        <div className="section-divider"><div className="section-title">Swimmer 1 Information</div><NameInputs id="book-swimmer1" label="Swimmer " firstRequired lastHint="(optional)" value={formData.swimmer1Name} onChange={(name) => setFormData({...formData, swimmer1Name: name})} /><div className="form-group"><label htmlFor="book-birthday1">Swimmer Birthday <span className="req">*</span></label><input id="book-birthday1" required type="date" value={formData.swimmer1Birthday} onChange={(e) => setFormData({...formData, swimmer1Birthday: e.target.value})} className="form-input" />{formData.swimmer1Birthday && <div style={{fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem'}}>Age: {calculateAge(formData.swimmer1Birthday)}</div>}</div></div>
+                        {formData.lessonType === 'group' && <div className="section-divider"><div className="section-title">Swimmer 2 Information</div><NameInputs id="book-swimmer2" label="Swimmer " firstRequired lastHint="(optional)" value={formData.swimmer2Name} onChange={(name) => setFormData({...formData, swimmer2Name: name})} /><div className="form-group"><label htmlFor="book-birthday2">Swimmer Birthday <span className="req">*</span></label><input id="book-birthday2" required type="date" value={formData.swimmer2Birthday} onChange={(e) => setFormData({...formData, swimmer2Birthday: e.target.value})} className="form-input" />{formData.swimmer2Birthday && <div style={{fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem'}}>Age: {calculateAge(formData.swimmer2Birthday)}</div>}</div></div>}
                         <div className="btn-row"><button onClick={handleBookClick} disabled={!formData.parentFirstName.trim() || !formData.parentLastName.trim() || !formData.email || !formData.phone || !formData.swimmer1Name || !formData.swimmer1Birthday || (formData.lessonType === 'group' && (!formData.swimmer2Name || !formData.swimmer2Birthday))} className="btn btn-success">Book</button><button onClick={() => { resetForm(); setSelectedTime(''); setSelectedDate(null); clearLookup(); }} className="btn btn-secondary">Cancel</button></div>
                     </div>
                     );
@@ -963,6 +843,7 @@ END:VEVENT
                         </div>
                         
                         <button onClick={() => { setShowSuccessModal(false); setBookedDatesForCalendar([]); }} className="btn btn-success" style={{width: '100%'}}>Done</button>
+                        <p style={{marginTop: '1rem', fontSize: '0.9rem'}}><a href="?lessons" style={{color: '#1e40af', fontWeight: 600}}>See or change your lessons</a></p>
                     </Dialog>
                 )}
 

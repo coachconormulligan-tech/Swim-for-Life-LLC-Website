@@ -15,6 +15,7 @@ constants.js        - Shared constants, icons, and utility functions (Babel/JSX)
 App.js              - Main App component: state, admin dashboard, routing
 AdminSchedulingPanel.js - Admin availability/scheduling settings component
 SwimLessonCalendar.js   - Customer-facing booking calendar component
+LessonsPage.js      - The separate page (?lessons) where a family sees, reschedules and cancels lessons
 
 ================================================================
 FILE DETAILS
@@ -184,11 +185,10 @@ The family id works like a password. It is kept on the parent's device and sent 
 button link in emails. With it, a family can reschedule or cancel its own lessons until
 24 hours before they start. firestore.rules enforces that limit.
 
-EMAILS (emails.js, email-template-parent.html, email-template-coach.html)
-All email wording is in emails.js. The two templates are the designs, pasted into EmailJS
-with the subject set to {{subject}}:
-  email-template-parent.html  ->  template_8urgsqv
-  email-template-coach.html   ->  template_bj30128
+EMAILS (emails.js, email-template.html)
+All wording, headers, colors and sections are in emails.js. email-template.html is one
+flexible design, saved in both EmailJS templates with the subject {{subject}}:
+  template_8urgsqv sends to the family, template_bj30128 sends to Coach Conor
 
 firestore.rules is a reference copy. Changing it does nothing until the same rules are
 published in the Firebase console (Firestore Database -> Rules).

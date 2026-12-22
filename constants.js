@@ -45,12 +45,32 @@ const parseLocalDate = (str) => {
 const calculateAge = (birthday) => { if (!birthday) return ''; const today = new Date(); const birth = new Date(birthday); let age = today.getFullYear() - birth.getFullYear(); const monthDiff = today.getMonth() - birth.getMonth(); if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) age--; return age; };
 const formatBirthday = (birthday) => { if (!birthday) return ''; const d = new Date(birthday); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; };
 
-// Extract the last word of a full name for last-name sorting/display (e.g. "Mary Jane Smith" -> "Smith").
-
-// Parent names are saved whole ("Pat Smith") and split at the last space where needed.
+// Names are saved whole ("Pat Smith") and split at the last space where needed.
 const splitName = (name) => {
     const full = (name || '').trim().replace(/\s+/g, ' '), i = full.lastIndexOf(' ');
     return i < 0 ? { first: full, last: '' } : { first: full.slice(0, i), last: full.slice(i + 1) };
+};
+// First and last name fields for a name that is saved whole. Nothing counts as entered until
+// there is a first name.
+const NameInputs = ({ id, value, onChange, label = '', firstRequired, lastHint = '', compact }) => {
+    const [parts, setParts] = useState(() => splitName(value));
+    const sent = React.useRef(value || '');
+    // Only take on a new value from outside, such as saved details being filled in.
+    useEffect(() => { if ((value || '') !== sent.current) { sent.current = value || ''; setParts(splitName(value)); } }, [value]);
+    const update = (change) => {
+        const next = { ...parts, ...change };
+        setParts(next);
+        const first = next.first.trim();
+        sent.current = first && [first, next.last.trim()].filter(Boolean).join(' ');
+        onChange(sent.current);
+    };
+    const field = (key, text, required, hint) => (
+        <div className="form-group" style={compact ? { margin: 0 } : undefined}>
+            <label htmlFor={`${id}-${key}`} style={compact ? { fontSize: '0.75rem' } : undefined}>{label}{text}{required && <> <span className="req">*</span></>}{hint && <span className="optional"> {hint}</span>}</label>
+            <input id={`${id}-${key}`} type="text" autoComplete="off" maxLength="80" required={required} value={parts[key]} onChange={(e) => update({ [key]: e.target.value })} className="form-input" style={compact ? { margin: 0 } : undefined} placeholder={compact ? undefined : text} />
+        </div>
+    );
+    return <div className="name-row">{field('first', 'First Name', firstRequired)}{field('last', 'Last Name', false, lastHint)}</div>;
 };
 // Swimmers are often entered by first name only, so use the parent's last name for those.
 const getFamilyLastName = (student) => splitName(student.name).last || (student.parents || []).map(p => splitName(p.name).last).find(Boolean) || student.name || '';

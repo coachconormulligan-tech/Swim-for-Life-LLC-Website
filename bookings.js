@@ -67,7 +67,7 @@ var SwimBookings = (function () {
     };
     const forgetFamilies = () => { try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* private browsing */ } };
     // The id goes after a # so it never reaches a web server or its logs.
-    const familyPath = (id) => (id ? `#family=${id}` : '');
+    const familyPath = (id) => (id ? `?lessons#family=${id}` : '?lessons');
     const familyFromLink = (hash) => { const m = /^#family=([0-9a-f]{32,})$/.exec(hash || ''); return m ? m[1] : null; };
 
     // ---- Reading ----------------------------------------------------------------------

@@ -25,7 +25,8 @@
         // This family's own lessons, on a device that booked them or opened their private link.
         const [familyIds, setFamilyIds] = useState(() => SwimBookings.rememberedFamilies());
         const [familyDocs, setFamilyDocs] = useState({});
-        const [openedFamilyLink, setOpenedFamilyLink] = useState(false);
+        const [showLessonsPage, setShowLessonsPage] = useState(() => new URLSearchParams(window.location.search).has('lessons') || !!SwimBookings.familyFromLink(window.location.hash));
+        const [familyLoadError, setFamilyLoadError] = useState(false);
         const [paidLessons, setPaidLessons] = useState(null); // lesson ids; null until loaded
         const [adminTab, setAdminTab] = useState('lessons');
         const [adminWeekStart, setAdminWeekStart] = useState(() => {
@@ -71,7 +72,7 @@
         const [editContactData, setEditContactData] = useState({ parentName: '', email: '', phone: '' });
         // Student profile (name/birthday) editing state
         const [editingStudentProfile, setEditingStudentProfile] = useState(false);
-        const [editProfileData, setEditProfileData] = useState({ name: '', birthday: '' });
+        const [editProfileData, setEditProfileData] = useState({ name: '', birthday: '', shownBirthday: '', onlyParent: '' });
         const [selectedRevenueYear, setSelectedRevenueYear] = useState(new Date().getFullYear());
 
         // Helper to get lesson times for a specific weekday (optionally pool-specific)
@@ -184,33 +185,28 @@
             });
         }, [isAdmin]);
 
-        // A private link from a confirmation email (#family=...): remember it on this device,
-        // take it out of the address bar, and show the calendar with their lessons.
+        // A private link from an email (?lessons#family=..., or #family=... in older ones): remember
+        // it on this device, take the private part out of the address bar, and show the lessons page.
         useEffect(() => {
             const openLink = () => {
                 const id = SwimBookings.familyFromLink(window.location.hash);
                 if (!id) return;
                 setFamilyIds(SwimBookings.rememberFamily(id));
-                window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
-                setOpenedFamilyLink(true);
-                setShowCalendar(true);
+                window.history.replaceState({}, document.title, `${window.location.pathname}?lessons`);
+                setShowLessonsPage(true);
             };
             openLink();
             window.addEventListener('hashchange', openLink);
             return () => window.removeEventListener('hashchange', openLink);
         }, []);
-        useEffect(() => {
-            if (!openedFamilyLink || isLoading) return;
-            const section = document.getElementById('calendar');
-            if (section) section.scrollIntoView();
-        }, [openedFamilyLink, isLoading]);
 
         useEffect(() => {
             if (!db) return;
             setFamilyDocs({});
+            setFamilyLoadError(false);
             const stops = familyIds.map(id => SwimBookings.watchFamily(db, id,
                 (lessons) => setFamilyDocs(prev => ({ ...prev, [id]: lessons })),
-                (error) => console.error('Error loading your lessons:', error)));
+                (error) => { console.error('Error loading your lessons:', error); setFamilyLoadError(true); }));
             return () => stops.forEach(stop => stop());
         }, [familyIds]);
         const familySchedule = React.useMemo(() => SwimBookings.indexLessons(Object.values(familyDocs).flat()), [familyDocs]);
@@ -860,40 +856,25 @@
             setEditLessonData({});
         };
 
-        // Update contact info for a student across all their lessons
-        const updateStudentContact = async (studentName, oldEmail, newContactData) => {
-            const studentNameLower = studentName.toLowerCase().trim();
-            let newBookedLessons = { ...bookedLessons };
+        // Update a parent's name and contact details, given as they were before ({ name, email }).
+        // A parent with an email address is updated for all of their swimmers.
+        const updateStudentContact = async (studentName, oldParent, newContactData) => {
+            const clean = (text) => (text || '').toLowerCase().trim();
+            const matches = (lessonOrStudent, isThisStudent) => clean(lessonOrStudent.parentName) === clean(oldParent.name)
+                && (isThisStudent || (!!clean(oldParent.email) && clean(lessonOrStudent.email) === clean(oldParent.email)));
+            const contact = { parentName: newContactData.parentName, email: newContactData.email.trim(), phone: newContactData.phone };
+            const student = clean(studentName);
             let updated = false;
-            
-            Object.entries(newBookedLessons).forEach(([dateKey, lessons]) => {
+            const newBookedLessons = {};
+            Object.entries(bookedLessons).forEach(([dateKey, lessons]) => {
                 newBookedLessons[dateKey] = lessons.map(lesson => {
-                    // Check if this lesson belongs to the student (as swimmer1 or swimmer2)
-                    const isSwimmer1 = lesson.swimmer1Name && lesson.swimmer1Name.toLowerCase().trim() === studentNameLower;
-                    const isSwimmer2 = lesson.swimmer2Name && lesson.swimmer2Name.toLowerCase().trim() === studentNameLower;
-                    
-                    // Also verify by email to avoid false matches
-                    const emailMatches = lesson.email && oldEmail && lesson.email.toLowerCase().trim() === oldEmail.toLowerCase().trim();
-                    
-                    if ((isSwimmer1 || isSwimmer2) && emailMatches) {
-                        updated = true;
-                        return {
-                            ...lesson,
-                            parentName: newContactData.parentName,
-                            email: newContactData.email,
-                            phone: newContactData.phone
-                        };
-                    }
-                    return lesson;
+                    if (!matches(lesson, clean(lesson.swimmer1Name) === student || clean(lesson.swimmer2Name) === student)) return lesson;
+                    updated = true;
+                    return { ...lesson, ...contact };
                 });
             });
-            
-            // Also update manualStudent record if present (so changes persist for students with no lessons yet)
-            const newManualStudents = manualStudents.map(ms =>
-                ms.name && ms.name.toLowerCase().trim() === studentNameLower
-                    ? { ...ms, parentName: newContactData.parentName, email: newContactData.email, phone: newContactData.phone }
-                    : ms
-            );
+
+            const newManualStudents = manualStudents.map(ms => matches(ms, clean(ms.name) === student) ? { ...ms, ...contact } : ms);
             const manualChanged = JSON.stringify(newManualStudents) !== JSON.stringify(manualStudents);
 
             setSavingIndicator(true);
@@ -913,7 +894,10 @@
         // Rename/update a student's name and birthday everywhere they appear: lesson
         // records (as swimmer1 or swimmer2), the manual student record, and their notes
         // (which are keyed by the lowercased name, so a rename must move the note too).
-        const updateStudentProfile = async (oldName, newName, newBirthday) => {
+        // A birthday of null leaves birthdays alone, so a rename can't change them.
+        // `onlyParent` limits it to one family, for when two families' swimmers share a name.
+        const updateStudentProfile = async (oldName, newName, newBirthday, onlyParent) => {
+            const inFamily = (record) => !onlyParent || (record.parentName || '').toLowerCase().trim() === onlyParent.toLowerCase().trim();
             const trimmedNewName = newName.trim();
             if (!trimmedNewName) return;
             const oldKey = oldName.toLowerCase().trim();
@@ -923,13 +907,14 @@
             let lessonsUpdated = false;
             Object.entries(newBookedLessons).forEach(([dateKey, lessons]) => {
                 newBookedLessons[dateKey] = lessons.map(lesson => {
+                    if (!inFamily(lesson)) return lesson;
                     let changedLesson = lesson;
                     if (lesson.swimmer1Name && lesson.swimmer1Name.toLowerCase().trim() === oldKey) {
-                        changedLesson = { ...changedLesson, swimmer1Name: trimmedNewName, swimmer1Birthday: newBirthday };
+                        changedLesson = { ...changedLesson, swimmer1Name: trimmedNewName, ...(newBirthday !== null && { swimmer1Birthday: newBirthday }) };
                         lessonsUpdated = true;
                     }
                     if (lesson.swimmer2Name && lesson.swimmer2Name.toLowerCase().trim() === oldKey) {
-                        changedLesson = { ...changedLesson, swimmer2Name: trimmedNewName, swimmer2Birthday: newBirthday };
+                        changedLesson = { ...changedLesson, swimmer2Name: trimmedNewName, ...(newBirthday !== null && { swimmer2Birthday: newBirthday }) };
                         lessonsUpdated = true;
                     }
                     return changedLesson;
@@ -937,8 +922,8 @@
             });
 
             const newManualStudents = manualStudents.map(ms =>
-                ms.name && ms.name.toLowerCase().trim() === oldKey
-                    ? { ...ms, name: trimmedNewName, birthday: newBirthday }
+                ms.name && ms.name.toLowerCase().trim() === oldKey && inFamily(ms)
+                    ? { ...ms, name: trimmedNewName, ...(newBirthday !== null && { birthday: newBirthday }) }
                     : ms
             );
             const manualChanged = JSON.stringify(newManualStudents) !== JSON.stringify(manualStudents);
@@ -947,8 +932,9 @@
             let notesChanged = false;
             if (newKey !== oldKey && Object.prototype.hasOwnProperty.call(studentNotes, oldKey)) {
                 newNotes = { ...studentNotes };
-                delete newNotes[oldKey];
-                newNotes[newKey] = studentNotes[oldKey];
+                // The other family's swimmer keeps the old name, so the note stays there too.
+                if (!onlyParent) delete newNotes[oldKey];
+                newNotes[newKey] = [...new Set([studentNotes[newKey], studentNotes[oldKey]].filter(Boolean))].join('\n\n');
                 notesChanged = true;
             }
 
@@ -1413,6 +1399,7 @@ END:VEVENT
                             if (!students[key].parents[parentKey]) {
                                 students[key].parents[parentKey] = {
                                     name: lesson.parentName,
+                                    birthday: lesson.swimmer1Birthday || '',
                                     email: lesson.email,
                                     phone: lesson.phone
                                 };
@@ -1473,6 +1460,7 @@ END:VEVENT
                             if (!students[key].parents[parentKey]) {
                                 students[key].parents[parentKey] = {
                                     name: lesson.parentName,
+                                    birthday: lesson.swimmer2Birthday || '',
                                     email: lesson.email,
                                     phone: lesson.phone
                                 };
@@ -1529,6 +1517,7 @@ END:VEVENT
                     if (ms.parentName) {
                         students[key].parents[ms.parentName.toLowerCase().trim()] = {
                             name: ms.parentName,
+                            birthday: ms.birthday || '',
                             email: ms.email || '',
                             phone: ms.phone || ''
                         };
@@ -2233,16 +2222,19 @@ END:VEVENT
                                                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem'}}>
                                                     {editingStudentProfile ? (
                                                         <div style={{display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1, marginRight: '1rem'}}>
-                                                            <input
-                                                                type="text"
-                                                                value={editProfileData.name}
-                                                                onChange={(e) => setEditProfileData({...editProfileData, name: e.target.value})}
-                                                                placeholder="Student name"
-                                                                className="form-input"
-                                                                style={{margin: 0, padding: '0.5rem'}}
-                                                            />
+                                                            <NameInputs id="edit-student" compact value={editProfileData.name} onChange={(name) => setEditProfileData({...editProfileData, name})} />
+                                                            {selectedStudent.parents.length > 1 && (
+                                                                <div className="form-group" style={{margin: 0}}>
+                                                                    <label htmlFor="edit-student-family" style={{fontSize: '0.75rem'}}>More than one parent has a swimmer with this name. Change it for:</label>
+                                                                    <select id="edit-student-family" className="form-select" value={editProfileData.onlyParent} onChange={(e) => { const p = selectedStudent.parents.find(p => p.name === e.target.value), b = (p ? p.birthday : selectedStudent.birthdays[0]) || ''; setEditProfileData({...editProfileData, onlyParent: e.target.value, birthday: b, shownBirthday: b}); }}>
+                                                                        <option value="">All of them</option>
+                                                                        {selectedStudent.parents.map(p => <option key={p.name} value={p.name}>{p.name}'s swimmer only</option>)}
+                                                                    </select>
+                                                                </div>
+                                                            )}
                                                             <input
                                                                 type="date"
+                                                                aria-label="Birthday"
                                                                 value={editProfileData.birthday}
                                                                 onChange={(e) => setEditProfileData({...editProfileData, birthday: e.target.value})}
                                                                 className="form-input"
@@ -2250,7 +2242,7 @@ END:VEVENT
                                                             />
                                                             <div style={{display: 'flex', gap: '0.5rem'}}>
                                                                 <button
-                                                                    onClick={() => updateStudentProfile(selectedStudent.name, editProfileData.name, editProfileData.birthday)}
+                                                                    onClick={() => updateStudentProfile(selectedStudent.name, editProfileData.name, editProfileData.birthday === editProfileData.shownBirthday ? null : editProfileData.birthday, editProfileData.onlyParent)}
                                                                     disabled={!editProfileData.name.trim()}
                                                                     style={{padding: '0.375rem 0.75rem', background: '#059669', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                                 >Save</button>
@@ -2288,7 +2280,7 @@ END:VEVENT
                                                             style={{padding: '0.4rem 0.8rem', background: '#0ea5e9', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600}}
                                                         >Email Private Link</button>
                                                         <button
-                                                            onClick={() => { setEditingStudentProfile(true); setEditProfileData({ name: selectedStudent.name, birthday: selectedStudent.birthdays[0] || '' }); }}
+                                                            onClick={() => { setEditingStudentProfile(true); setEditProfileData({ name: selectedStudent.name, birthday: selectedStudent.birthdays[0] || '', shownBirthday: selectedStudent.birthdays[0] || '', onlyParent: '' }); }}
                                                             style={{padding: '0.4rem 0.8rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600}}
                                                         >Edit</button>
                                                         <button
@@ -2320,23 +2312,17 @@ END:VEVENT
                                                 </div>
                                                 
                                                 {/* Parent/Contact Info */}
-                                                {selectedStudent.parents.length > 0 && (
+                                                {(
                                                     <div style={{marginBottom: '1.5rem'}}>
                                                         <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Contact Info</h4>
-                                                        {selectedStudent.parents.map((parent, i) => (
+                                                        {(selectedStudent.parents.length > 0 ? selectedStudent.parents : [{ name: '', email: '', phone: '' }]).map((parent, i) => (
                                                             <div key={i} style={{background: '#f8fafc', padding: '0.75rem 1rem', borderRadius: '8px', marginBottom: '0.5rem'}}>
                                                                 {editingStudentContact === `${selectedStudent.name}-${i}` ? (
                                                                     <div style={{display: 'flex', flexDirection: 'column', gap: '0.5rem'}}>
-                                                                        <input 
-                                                                            type="text" 
-                                                                            value={editContactData.parentName}
-                                                                            onChange={(e) => setEditContactData({...editContactData, parentName: e.target.value})}
-                                                                            placeholder="Parent Name"
-                                                                            className="form-input"
-                                                                            style={{margin: 0, padding: '0.5rem'}}
-                                                                        />
+                                                                        <NameInputs id="edit-parent" label="Parent " compact value={editContactData.parentName} onChange={(parentName) => setEditContactData({...editContactData, parentName})} />
                                                                         <input 
                                                                             type="email" 
+                                                                            aria-label="Email"
                                                                             value={editContactData.email}
                                                                             onChange={(e) => setEditContactData({...editContactData, email: e.target.value})}
                                                                             placeholder="Email"
@@ -2345,6 +2331,7 @@ END:VEVENT
                                                                         />
                                                                         <input 
                                                                             type="tel" 
+                                                                            aria-label="Phone"
                                                                             value={editContactData.phone}
                                                                             onChange={(e) => setEditContactData({...editContactData, phone: e.target.value})}
                                                                             placeholder="Phone"
@@ -2353,7 +2340,7 @@ END:VEVENT
                                                                         />
                                                                         <div style={{display: 'flex', gap: '0.5rem', marginTop: '0.25rem'}}>
                                                                             <button 
-                                                                                onClick={() => updateStudentContact(selectedStudent.name, parent.email, editContactData)}
+                                                                                onClick={() => updateStudentContact(selectedStudent.name, parent, editContactData)}
                                                                                 style={{padding: '0.375rem 0.75rem', background: '#059669', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                                             >Save</button>
                                                                             <button 
@@ -2365,7 +2352,7 @@ END:VEVENT
                                                                 ) : (
                                                                     <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start'}}>
                                                                         <div>
-                                                                            <div style={{fontWeight: 500}}>{parent.name}</div>
+                                                                            <div style={{fontWeight: 500}}>{parent.name || 'No parent details yet'}</div>
                                                                             {parent.email && <div style={{fontSize: '0.875rem', color: '#3b82f6'}}>{parent.email}</div>}
                                                                             {parent.phone && <div style={{fontSize: '0.875rem', color: '#64748b'}}>{parent.phone}</div>}
                                                                         </div>
@@ -2379,7 +2366,7 @@ END:VEVENT
                                                                                 });
                                                                             }}
                                                                             style={{padding: '0.25rem 0.5rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', fontSize: '0.7rem', cursor: 'pointer', fontFamily: 'inherit'}}
-                                                                        >Edit</button>
+                                                                        >{parent.name ? 'Edit' : 'Add'}</button>
                                                                     </div>
                                                                 )}
                                                             </div>
@@ -2599,8 +2586,7 @@ END:VEVENT
                                     <div style={{borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.25rem'}}>
                                         <div style={{fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: '0.5rem'}}>Parent/Contact</div>
                                         <div className="form-group" style={{margin: '0 0 0.5rem 0'}}>
-                                            <label style={{fontSize: '0.75rem'}}>Parent Name</label>
-                                            <input type="text" value={editLessonData.parentName} onChange={(e) => setEditLessonData({...editLessonData, parentName: e.target.value})} className="form-input" style={{margin: 0}} />
+                                            <NameInputs id="lesson-parent" label="Parent " compact value={editLessonData.parentName} onChange={(parentName) => setEditLessonData({...editLessonData, parentName})} />
                                         </div>
                                         <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem'}}>
                                             <div className="form-group" style={{margin: 0}}>
@@ -2616,11 +2602,8 @@ END:VEVENT
                                     
                                     <div style={{borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.25rem'}}>
                                         <div style={{fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: '0.5rem'}}>Swimmer 1</div>
-                                        <div style={{display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.5rem'}}>
-                                            <div className="form-group" style={{margin: 0}}>
-                                                <label style={{fontSize: '0.75rem'}}>Name</label>
-                                                <input type="text" value={editLessonData.swimmer1Name} onChange={(e) => setEditLessonData({...editLessonData, swimmer1Name: e.target.value})} className="form-input" style={{margin: 0}} />
-                                            </div>
+                                        <NameInputs id="lesson-swimmer1" compact value={editLessonData.swimmer1Name} onChange={(name) => setEditLessonData({...editLessonData, swimmer1Name: name})} />
+                                        <div style={{marginTop: '0.5rem'}}>
                                             <div className="form-group" style={{margin: 0}}>
                                                 <label style={{fontSize: '0.75rem'}}>Birthday</label>
                                                 <input type="date" value={editLessonData.swimmer1Birthday} onChange={(e) => setEditLessonData({...editLessonData, swimmer1Birthday: e.target.value})} className="form-input" style={{margin: 0}} />
@@ -2632,11 +2615,8 @@ END:VEVENT
                                     {editLessonData.lessonType === 'group' && (
                                         <div style={{borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.25rem'}}>
                                             <div style={{fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: '0.5rem'}}>Swimmer 2</div>
-                                            <div style={{display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.5rem'}}>
-                                                <div className="form-group" style={{margin: 0}}>
-                                                    <label style={{fontSize: '0.75rem'}}>Name</label>
-                                                    <input type="text" value={editLessonData.swimmer2Name} onChange={(e) => setEditLessonData({...editLessonData, swimmer2Name: e.target.value})} className="form-input" style={{margin: 0}} />
-                                                </div>
+                                            <NameInputs id="lesson-swimmer2" compact value={editLessonData.swimmer2Name} onChange={(name) => setEditLessonData({...editLessonData, swimmer2Name: name})} />
+                                            <div style={{marginTop: '0.5rem'}}>
                                                 <div className="form-group" style={{margin: 0}}>
                                                     <label style={{fontSize: '0.75rem'}}>Birthday</label>
                                                     <input type="date" value={editLessonData.swimmer2Birthday} onChange={(e) => setEditLessonData({...editLessonData, swimmer2Birthday: e.target.value})} className="form-input" style={{margin: 0}} />
@@ -2668,8 +2648,7 @@ END:VEVENT
                                 <h4 style={{color: '#059669'}}>Add New Student</h4>
                                 <p style={{color: '#64748b', fontSize: '0.875rem', marginBottom: '1rem'}}>Enter the student's name and birthday. You can add lessons and contact info after creating the student.</p>
                                 <div className="form-group" style={{margin: '0 0 0.75rem 0'}}>
-                                    <label style={{fontSize: '0.8rem', fontWeight: 600}}>Student Name <span style={{color: '#dc2626'}}>*</span></label>
-                                    <input type="text" value={newStudentData.name} onChange={(e) => setNewStudentData({...newStudentData, name: e.target.value})} className="form-input" placeholder="Enter student name" />
+                                    <NameInputs id="new-student" label="Student " firstRequired value={newStudentData.name} onChange={(name) => setNewStudentData({...newStudentData, name})} />
                                 </div>
                                 <div className="form-group" style={{margin: '0 0 0.75rem 0'}}>
                                     <label style={{fontSize: '0.8rem', fontWeight: 600}}>Birthday <span style={{color: '#dc2626'}}>*</span></label>
@@ -2679,8 +2658,7 @@ END:VEVENT
                                 <div style={{borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.5rem'}}>
                                     <div style={{fontSize: '0.75rem', fontWeight: 600, color: '#64748b', marginBottom: '0.5rem'}}>Optional contact info</div>
                                     <div className="form-group" style={{margin: '0 0 0.5rem 0'}}>
-                                        <label style={{fontSize: '0.75rem'}}>Parent Name</label>
-                                        <input type="text" value={newStudentData.parentName} onChange={(e) => setNewStudentData({...newStudentData, parentName: e.target.value})} className="form-input" />
+                                        <NameInputs id="new-parent" label="Parent " compact value={newStudentData.parentName} onChange={(parentName) => setNewStudentData({...newStudentData, parentName})} />
                                     </div>
                                     <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem'}}>
                                         <div className="form-group" style={{margin: 0}}>
@@ -2804,13 +2782,19 @@ END:VEVENT
             );
         }
 
+        if (showLessonsPage) {
+            const state = familyIds.length === 0 ? 'none' : familyLoadError ? 'error'
+                : familyIds.some(id => !familyDocs[id]) || scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? 'loading' : 'ready';
+            return <LessonsPage {...{familySchedule, state, pools, changeLesson, getOpenTimes, forgetFamily}} canChange={scheduleState === 'ready' && bookingOpen === true} />;
+        }
+
         return (
             <>
                 <section className="hero"><div className="hero-content"><h1>Swim for Life</h1><p className="tagline">Private Swim Lessons · Ages 3 &amp; Up</p><p className="hero-subtagline">Swimming · Diving · Stroke Work</p><button className="hero-button" onClick={() => handleBookingClick(null)}>Book a private lesson</button><button className="hero-button hero-button-secondary" aria-expanded={showAbout} aria-controls="about" onClick={() => { setShowAbout(a => !a); setTimeout(() => { if (!showAbout) document.getElementById('about').scrollIntoView({ behavior: 'smooth' }); }, 50); }}>About Coach Conor</button><button className="hero-button hero-button-secondary" aria-expanded={showLocations} aria-controls="locations" onClick={() => { setShowLocations(l => !l); setTimeout(() => { if (!showLocations) document.getElementById('locations').scrollIntoView({ behavior: 'smooth' }); }, 50); }}>Available Locations</button><button className="hero-button hero-button-secondary" aria-expanded={showContact} aria-controls="contact" onClick={() => { setShowContact(c => !c); setTimeout(() => { if (!showContact) document.getElementById('contact').scrollIntoView({ behavior: 'smooth' }); }, 50); }}>Contact Info</button></div></section>
                 <section className={`about-section ${showAbout ? 'visible' : ''}`} id="about"><div className="about-content"><h2>About Coach Conor</h2><div className="about-photo-wrapper"><img src="coach-conor.jpg" alt="Coach Conor Mulligan" className="about-photo" width="200" height="200" loading="lazy" /></div><p>Coach Conor is a Raleigh native with a deep love of swimming and a life of experience in the sport. He currently serves as the head coach of the Wood Valley Otters, returning this year for his fifth year. He has over ten years of coaching experience working with swimmers of all ages on technique and stroke work.</p><p>When Coach Conor is not coaching in the summer, he works as a humanities teacher for middle and high schoolers at St. Thomas More Academy. He is the head coach of the school's swim team, which he started in 2015 while he was a student.</p><p>Coach Conor graduated from Hillsdale College and now lives in Knightdale with his lovely wife and daughter. During his free time, he enjoys reading, writing, and playing board games.</p><p className="about-certified">Coach Conor is lifeguard certified.</p></div></section>
                 <section className={`locations-section ${showLocations ? 'visible' : ''}`} id="locations"><div className="locations-content"><h2>Available Locations</h2>{pools.length === 0 ? <p className="locations-empty">No locations are currently listed. Check back soon!</p> : pools.map(pool => (<div key={pool.id} className="location-card"><div className="location-name">{pool.name}</div>{pool.address && <div className="location-address">{pool.address}</div>}<div className="location-card-actions"><button className="location-book-btn" onClick={() => handleLocationBookingClick(pool.id)}>Book a lesson here</button>{pool.address && <a className="location-directions-btn" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pool.address)}`} target="_blank" rel="noopener noreferrer">Get directions</a>}</div></div>))}</div></section>
                 <section className="pricing"><h2>Pricing</h2><div className="price-grid"><button type="button" className="price-card" onClick={() => handleBookingClick('private')}><div className="swimmers">1 Swimmer</div><div className="amount">$40</div><div className="duration">30 minutes</div><div className="click-hint">Click to book</div></button><button type="button" className="price-card" onClick={() => handleBookingClick('group')}><div className="swimmers">2 Swimmers</div><div className="amount">$70</div><div className="duration">30 minutes</div><div className="click-hint">Click to book</div></button></div><div className="info-grid"><div className="info-card"><h3>What to Bring</h3><p>Swimsuit, goggles and a towel.</p></div><div className="info-card"><h3>Payment</h3><p>Cash, check or Zelle.</p></div><div className="info-card"><h3>Cancellations</h3><p>Please try to give at least 24 hours notice if you need to cancel or reschedule.</p></div></div></section>
-                <section className={`calendar-section ${showCalendar ? 'visible' : ''}`} id="calendar"><h2>Book Your Lesson</h2>{scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? <p className="calendar-notice">Loading the schedule…</p> : scheduleState === 'error' || !bookingOpen ? <p className="calendar-notice" role="alert">Online booking isn't available right now. Please try again shortly, or contact Coach Conor at <a href="tel:+19196951534">919-695-1534</a>.</p> : <SwimLessonCalendar {...{preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, changeLesson, getOpenTimes, familySchedule, openedFamilyLink, forgetFamily, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson}} />}</section>
+                <section className={`calendar-section ${showCalendar ? 'visible' : ''}`} id="calendar"><h2>Book Your Lesson</h2>{scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? <p className="calendar-notice">Loading the schedule…</p> : scheduleState === 'error' || !bookingOpen ? <p className="calendar-notice" role="alert">Online booking isn't available right now. Please try again shortly, or contact Coach Conor at <a href="tel:+19196951534">919-695-1534</a>.</p> : <SwimLessonCalendar {...{preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, familySchedule, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson}} />}</section>
                 <section className={`contact-section ${showContact ? 'visible' : ''}`} id="contact"><div className="contact-content"><h2>Contact</h2><p className="contact-intro">Questions about lessons? Reach out anytime — I'm happy to help.</p><div className="contact-grid"><a className="contact-card" href="tel:+19196951534"><div className="contact-label">Phone</div><div className="contact-value">919-695-1534</div></a><a className="contact-card" href="mailto:coach.conor.mulligan@gmail.com"><div className="contact-label">Email</div><div className="contact-value">coach.conor.mulligan@gmail.com</div></a></div></div></section><footer><p>&copy; {new Date().getFullYear()} Swim for Life, LLC</p></footer>
             </>
         );

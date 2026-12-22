@@ -38,6 +38,10 @@ var LessonEmails = (function () {
         const [y, m, d] = slot.dateKey.split('-').map(Number);
         return new Date(y, m, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', ...(withYear && { year: 'numeric' }) });
     };
+    const shortDay = (slot) => {
+        const [y, m, d] = slot.dateKey.split('-').map(Number);
+        return new Date(y, m, d).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+    };
     const when = (slot, withYear) => `${day(slot, withYear)} at ${slot.time}`;
     const list = (slots) => slots.map((s, i) => `${slots.length > 1 ? `${i + 1}. ` : ''}${when(s, true)}`).join('\n');
     const count = (n) => `${n} lesson${n === 1 ? '' : 's'}`;
@@ -76,7 +80,7 @@ var LessonEmails = (function () {
                 const { by, slots, who } = info, one = slots.length === 1;
                 return {
                     look: 'booked',
-                    subject: `${one ? 'Lesson' : 'Lessons'} scheduled: ${who}`,
+                    subject: one ? `${who}'s lesson is booked for ${shortDay(slots[0])}` : `${who}'s ${count(slots.length)} are booked, starting ${shortDay(slots[0])}`,
                     heading: one ? 'Your lesson is booked' : 'Your lessons are booked',
                     message: by === 'coach'
                         ? `Coach Conor scheduled ${one ? 'a lesson' : count(slots.length)} for ${who}${one ? ' on' : ', starting'} ${when(slots[0])}.`
@@ -87,7 +91,7 @@ var LessonEmails = (function () {
             },
             rescheduled: (info) => ({
                 look: 'moved',
-                subject: `Lesson rescheduled: ${info.who}`,
+                subject: `${info.who}'s lesson has moved to ${info.from.dateKey === info.to.dateKey ? `${info.to.time} on ` : ''}${shortDay(info.to)}`,
                 heading: 'Your lesson has moved',
                 message: info.by === 'coach'
                     ? `Coach Conor rescheduled ${info.who}'s lesson on ${when(info.from)}. It is now on ${when(info.to)}.`
@@ -97,7 +101,7 @@ var LessonEmails = (function () {
             }),
             updated: (info) => ({
                 look: 'info',
-                subject: `Lesson updated: ${info.who}`,
+                subject: `${info.who}'s ${shortDay(info.slots[0])} lesson has been updated`,
                 heading: 'Lesson details updated',
                 message: `Coach Conor updated the details of ${info.who}'s lesson on ${when(info.slots[0])}.`,
                 sections: [lessonRows('Lesson details', info, 1)],
@@ -108,7 +112,7 @@ var LessonEmails = (function () {
                 const what = one ? `lesson on ${when(slots[0])}` : `${count(slots.length)} listed below`;
                 return {
                     look: 'cancelled',
-                    subject: `${one ? 'Lesson' : 'Lessons'} cancelled: ${who}`,
+                    subject: one ? `${who}'s ${shortDay(slots[0])} lesson is cancelled` : `${who}'s ${count(slots.length)} are cancelled`,
                     heading: one ? 'Your lesson is cancelled' : 'Your lessons are cancelled',
                     message: by === 'coach' ? `Coach Conor cancelled ${who}'s ${what}.` : `${who}'s ${what} ${one ? 'has' : 'have'} been cancelled.`,
                     sections: [
@@ -121,7 +125,7 @@ var LessonEmails = (function () {
             },
             link: (info) => ({
                 look: 'info',
-                subject: `Your lessons: ${info.who}`,
+                subject: `Your private link for ${info.who}'s lessons`,
                 heading: 'Your lessons page',
                 message: `Here is your private link to see ${info.who}'s lessons. You can also use it to reschedule or cancel.`,
                 sections: [rows('Coming up', row('Next lesson', when(info.slots[0], true)), row('Scheduled', count(info.total)), ...poolRows(info)), CHANGES],
@@ -133,7 +137,7 @@ var LessonEmails = (function () {
                 const { slots, who } = info, one = slots.length === 1;
                 return {
                     look: 'booked',
-                    subject: `${one ? 'Lesson' : 'Lessons'} scheduled: ${who}`,
+                    subject: `New booking: ${who}, ${one ? `${shortDay(slots[0])} at ${slots[0].time}` : `${count(slots.length)} from ${shortDay(slots[0])}`}`,
                     heading: 'New booking',
                     message: one ? `${who} scheduled a lesson for ${when(slots[0])}.` : `${who} scheduled ${count(slots.length)}, starting ${when(slots[0])}.`,
                     sections: [box(one ? 'New lesson' : 'New lessons', list(slots)), contactRows(info), lessonRows('Lesson details', info, slots.length)]
@@ -141,14 +145,14 @@ var LessonEmails = (function () {
             },
             rescheduled: (info) => ({
                 look: 'moved',
-                subject: `Lesson rescheduled: ${info.who}`,
+                subject: `Moved: ${info.who}, ${info.from.dateKey === info.to.dateKey ? `${shortDay(info.from)}, ${info.from.time} to ${info.to.time}` : `${shortDay(info.from)} to ${shortDay(info.to)}`}`,
                 heading: 'Lesson rescheduled',
                 message: `${info.who} rescheduled their lesson on ${when(info.from)}. They moved it to ${when(info.to)}.`,
                 sections: [rows('Time change', row('Old time', when(info.from, true), 'old'), row('New time', when(info.to, true)), ...poolRows(info)), contactRows(info)]
             }),
             cancelled: (info) => ({
                 look: 'cancelled',
-                subject: `Lesson cancelled: ${info.who}`,
+                subject: `Cancelled: ${info.who}, ${shortDay(info.slots[0])} at ${info.slots[0].time}`,
                 heading: 'Lesson cancelled',
                 message: `${info.who} cancelled their lesson on ${when(info.slots[0])}. That time is open for booking again.`,
                 sections: [rows('Cancelled lesson', row('Time', when(info.slots[0], true), 'old'), ...poolRows(info)), contactRows(info)]

@@ -7,7 +7,6 @@
         const [showConflictModal, setShowConflictModal] = useState(false);
         const [currentConflictIndex, setCurrentConflictIndex] = useState(0);
         const [reschedulingConflict, setReschedulingConflict] = useState(null);
-        const [reschedulingLessonInfo, setReschedulingLessonInfo] = useState(null);
         const [showBookingForm, setShowBookingForm] = useState(false);
         const [bookingType, setBookingType] = useState('weekly');
         const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -18,11 +17,13 @@
         const [lookupData, setLookupData] = useState(null);
         const [lookupSwimmers, setLookupSwimmers] = useState([]); // All of this family's swimmers
         const [selectedSwimmerIndexes, setSelectedSwimmerIndexes] = useState([]); // Array of selected indexes (max 2)
-        const [rescheduledLessons, setRescheduledLessons] = useState([]); // Track lessons rescheduled in this session
         const [showSameDayWarning, setShowSameDayWarning] = useState(false);
         const [sameDayExistingTime, setSameDayExistingTime] = useState(null);
-        const [pendingLessonInfo, setPendingLessonInfo] = useState(null); // Store lesson info for delayed email
-        const pendingEmailDatesRef = React.useRef([]); // Track dates synchronously for email
+        // A weekly booking whose conflicts are being settled. Nothing in it is saved until the family
+        // clicks the final Book button. { lessonInfo, start, slots }: `start` is the date they first
+        // picked, and each slot is { year, month, day, time }, plus `isNew` if it replaces a conflict.
+        const [pending, setPending] = useState(null);
+        const [showReview, setShowReview] = useState(false);
         const [showSuccessModal, setShowSuccessModal] = useState(false);
         const [bookedDatesForCalendar, setBookedDatesForCalendar] = useState([]);
         const [isSaving, setIsSaving] = useState(false);
@@ -64,8 +65,7 @@
             setShowBookingForm(false);
             setConflictDates([]);
             setReschedulingConflict(null);
-            setReschedulingLessonInfo(null);
-            setRescheduledLessons([]);
+            setPending(null);
             if (poolId) {
                 const firstAvail = getFirstAvailableDate(poolId);
                 setCurrentDate(new Date(firstAvail.getFullYear(), firstAvail.getMonth(), 1));
@@ -74,7 +74,13 @@
 
         const getMonthData = (date) => ({ year: date.getFullYear(), month: date.getMonth(), firstDay: new Date(date.getFullYear(), date.getMonth(), 1).getDay(), daysInMonth: new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate() });
         const formatDateKey = (date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-        const getActiveLessons = (dateKey) => (bookedLessons[dateKey] || []).filter(l => !cancelledLessons.has(`${dateKey}-${l.time}`));
+        const slotKey = (d) => `${d.year}-${d.month}-${d.day}`;
+        // Times in the pending booking count as booked, so the same one can't be picked twice.
+        const getActiveLessons = (dateKey) => {
+            const active = (bookedLessons[dateKey] || []).filter(l => !cancelledLessons.has(`${dateKey}-${l.time}`));
+            const picked = pending ? pending.slots.filter(d => slotKey(d) === dateKey && !active.some(l => l.time === d.time)) : [];
+            return [...active, ...picked];
+        };
         const validateEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
         const validatePhone = (p) => /^[\d\s\-\+\(\)]{10,}$/.test(p.replace(/\s/g, ''));
         const formatPhoneNumber = (v) => { const n = v.replace(/\D/g, ''); if (n.length <= 3) return n; if (n.length <= 6) return `(${n.slice(0, 3)}) ${n.slice(3)}`; return `(${n.slice(0, 3)}) ${n.slice(3, 6)}-${n.slice(6, 10)}`; };
@@ -238,6 +244,13 @@
             const free = getAvailableTimes(selectedDate);
             if (!free.includes(selectedTime)) setSelectedTime(free[0] || '');
         }, [bookedLessons, isSaving, showConfirmModal]);
+        // Ask before leaving with a weekly booking that isn't finished, since none of it is saved.
+        useEffect(() => {
+            if (!pending) return;
+            const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+            window.addEventListener('beforeunload', warn);
+            return () => window.removeEventListener('beforeunload', warn);
+        }, [!pending]);
         useEffect(() => { if (bookingError && errorRef.current) errorRef.current.scrollIntoView({ block: 'center' }); }, [bookingError]);
 
         const countWeeklyLessons = (startDate, time) => {
@@ -294,7 +307,7 @@
             // During rescheduling, check if there's already a rescheduled lesson on this day
             if (reschedulingConflict) {
                 const dateKey = `${year}-${month}-${day}`;
-                const existingRescheduled = rescheduledLessons.find(r => r.dateKey === dateKey);
+                const existingRescheduled = pending.slots.find(d => d.isNew && slotKey(d) === dateKey);
                 if (existingRescheduled) {
                     setSameDayExistingTime(existingRescheduled.time);
                     setShowSameDayWarning(true);
@@ -313,13 +326,14 @@
 
         // Save lessons for these dates ({ year, month, day, time }) and wait for the server to
         // confirm. Returns whether it worked; if not, nothing was booked and the parent is told.
-        const saveBookings = async (dates, lessonInfo) => {
+        // `onTaken` is for handling times that someone else has just booked in some other way.
+        const saveBookings = async (dates, lessonInfo, onTaken) => {
             if (dates.length === 0) return true;
             setIsSaving(true);
             setBookingError('');
             try {
                 const booked = await bookLessons(dates.map(d => ({ dateKey: `${d.year}-${d.month}-${d.day}`, lesson: { ...lessonInfo, time: d.time } })));
-                // The email waits until any conflicts are settled, or the family leaves (see changes.js).
+                // Kept on the device until the email is sent (see changes.js).
                 ChangeEmails.family.hold(booked.map(l => ({ lesson: l, from: null, to: { dateKey: l.dateKey, time: l.time } })), undefined, pools);
                 return true;
             } catch (e) {
@@ -329,6 +343,7 @@
                         const [y, m, d] = slot.dateKey.split('-').map(Number);
                         return `${new Date(y, m, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })} at ${slot.time}`;
                     }).join('; ');
+                    if (onTaken) { onTaken(e.slots, when); return false; }
                     setBookingError(`Someone else just booked ${when}. The calendar is now up to date, so please choose again. Your details are still filled in below.`);
                 } else {
                     setBookingError('We could not save your booking, so nothing was booked. Please check your connection and try again, or call Coach Conor at 919-695-1534.');
@@ -368,8 +383,7 @@
         const parentFullName = [formData.parentFirstName, formData.parentLastName].map(n => n.trim()).filter(Boolean).join(' ');
         const handleBookClick = () => { if (!selectedDate || !selectedTime) return; if (!validateEmail(formData.email)) { setFormErrors(e => ({...e, email: 'Please enter a valid email'})); return; } if (!validatePhone(formData.phone)) { setFormErrors(e => ({...e, phone: 'Please enter a valid phone number'})); return; } setShowConfirmModal(true); };
 
-        // Tell the family and Coach Conor what was booked, except anything they were already told
-        // because the family left the page partway through its conflicts and came back.
+        // Tell the family and Coach Conor what was booked
         const sendBookingEmails = async () => {
             setEmailFailed(false);
             const { failed } = await ChangeEmails.family.send();
@@ -468,136 +482,76 @@ END:VEVENT
                     }
                 }
 
+                if (conflicts.length > 0) {
+                    // Settle these first; bookPending then books every week together
+                    setShowConfirmModal(false);
+                    setBookingError('');
+                    setPending({ lessonInfo, start: { date: selectedDate, time: selectedTime }, slots: bookedDates });
+                    setConflictDates(conflicts); setCurrentConflictIndex(0); setShowConflictModal(true);
+                    return;
+                }
                 const saved = await saveBookings(bookedDates, lessonInfo);
                 setShowConfirmModal(false);
                 if (!saved) return;
                 if (syncStudentFromLesson) syncStudentFromLesson(lessonInfo);
-
-                if (conflicts.length > 0) {
-                    // Store dates and info for later email after conflicts resolved
-                    pendingEmailDatesRef.current = bookedDates;
-                    setPendingLessonInfo(lessonInfo);
-                    setReschedulingLessonInfo(lessonInfo);
-                    setConflictDates(conflicts); setCurrentConflictIndex(0); setShowConflictModal(true);
-                } else {
-                    // No conflicts, send email and show success immediately
-                    sendBookingEmails();
-                    showBookingSuccess(bookedDates, lessonInfo);
-                    setSelectedDate(null); setSelectedTime(''); setReschedulingLessonInfo(null); resetForm();
-                }
+                sendBookingEmails();
+                showBookingSuccess(bookedDates, lessonInfo);
+                setSelectedDate(null); setSelectedTime(''); resetForm();
             }
         };
 
-        const handleConflictResolution = (skip) => {
-            if (skip) { 
-                // User chose to skip all conflicts - send email with just the non-conflict dates
-                if (pendingLessonInfo && pendingEmailDatesRef.current.length > 0) {
-                    const sortedDates = [...pendingEmailDatesRef.current].sort((a, b) => new Date(a.year, a.month, a.day) - new Date(b.year, b.month, b.day));
-                    sendBookingEmails();
-                    showBookingSuccess(sortedDates, pendingLessonInfo);
-                }
-                pendingEmailDatesRef.current = [];
-                setShowConflictModal(false); setConflictDates([]); setCurrentConflictIndex(0); setSelectedDate(null); setSelectedTime(''); setReschedulingLessonInfo(null); setPendingLessonInfo(null); resetForm(); return; 
-            }
-            const conflict = conflictDates[currentConflictIndex];
-            setReschedulingConflict(conflict);
+        const endPending = () => { setPending(null); setShowReview(false); setConflictDates([]); setCurrentConflictIndex(0); setReschedulingConflict(null); };
+        // Opens a conflict with the closest open time already picked. After the last one, shows
+        // everything that will be booked for a final OK. `slots` is what has been picked so far.
+        const goToConflict = (index, slots, conflicts = conflictDates) => {
+            const conflict = conflicts[index] || null;
             setShowConflictModal(false);
-            const closest = getClosestAvailableTo ? getClosestAvailableTo(conflict.date, selectedPool) : null;
-            if (closest) {
-                setCurrentDate(new Date(closest.year, closest.month, 1));
-                setSelectedDate({ year: closest.year, month: closest.month, day: closest.day });
-                setSelectedTime(closest.time);
-            } else {
-                setCurrentDate(new Date(conflict.date.getFullYear(), conflict.date.getMonth(), 1));
-                setSelectedDate(null);
-                setSelectedTime('');
-            }
+            setBookingError('');
+            setCurrentConflictIndex(index);
+            setReschedulingConflict(conflict);
+            const closest = conflict && getClosestAvailableTo(conflict.date, selectedPool, slots);
+            setSelectedDate(closest ? { year: closest.year, month: closest.month, day: closest.day } : null);
+            setSelectedTime(closest ? closest.time : '');
+            if (conflict) setCurrentDate(closest ? new Date(closest.year, closest.month, 1) : new Date(conflict.date.getFullYear(), conflict.date.getMonth(), 1));
+            else if (slots.length > 0) setShowReview(true);
+            else startOver();
         };
-
-        const handleRescheduleComplete = async (newTime) => {
+        const useNewTime = () => {
+            const slots = [...pending.slots, { ...selectedDate, time: selectedTime, isNew: true }];
+            setPending({ ...pending, slots });
+            goToConflict(currentConflictIndex + 1, slots);
+        };
+        const skipConflict = () => goToConflict(currentConflictIndex + 1, pending.slots);
+        // Back to the booking form, with everything still filled in
+        const startOver = () => {
+            const { date, time } = pending.start;
+            endPending();
+            setBookingError('');
+            setCurrentDate(new Date(date.year, date.month, 1));
+            setSelectedDate(date);
+            setSelectedTime(time);
+        };
+        const pendingSlots = pending ? [...pending.slots].sort((a, b) => new Date(a.year, a.month, a.day) - new Date(b.year, b.month, b.day)) : [];
+        // Books every week at once. If someone else has just booked one of the times, nothing is
+        // saved: the other choices are kept, and those times become the conflicts to settle.
+        const bookPending = async () => {
             if (isSaving) return;
-            if (reschedulingLessonInfo && selectedDate) {
-                const saved = await saveBookings([{ year: selectedDate.year, month: selectedDate.month, day: selectedDate.day, time: newTime }], reschedulingLessonInfo);
-                if (!saved) { setSelectedDate(null); setSelectedTime(''); return; }
-                // Track this rescheduled lesson
-                const dateKey = `${selectedDate.year}-${selectedDate.month}-${selectedDate.day}`;
-                setRescheduledLessons(prev => [...prev, { dateKey, time: newTime }]);
-                // Add rescheduled date to pending email dates (synchronous)
-                pendingEmailDatesRef.current.push({ year: selectedDate.year, month: selectedDate.month, day: selectedDate.day, time: newTime });
-            }
-            const nextIndex = currentConflictIndex + 1;
-            if (nextIndex < conflictDates.length) {
-                setCurrentConflictIndex(nextIndex);
-                const nextConflict = conflictDates[nextIndex];
-                setReschedulingConflict(nextConflict);
-                const nextClosest = getClosestAvailableTo ? getClosestAvailableTo(nextConflict.date, selectedPool, pendingEmailDatesRef.current) : null;
-                if (nextClosest) {
-                    setCurrentDate(new Date(nextClosest.year, nextClosest.month, 1));
-                    setSelectedDate({ year: nextClosest.year, month: nextClosest.month, day: nextClosest.day });
-                    setSelectedTime(nextClosest.time);
-                } else {
-                    setCurrentDate(new Date(nextConflict.date.getFullYear(), nextConflict.date.getMonth(), 1));
-                    setSelectedDate(null);
-                    setSelectedTime('');
-                }
-            }
-            else {
-                // All conflicts resolved - send email now with all dates
-                if (pendingLessonInfo && pendingEmailDatesRef.current.length > 0) {
-                    // Sort dates chronologically
-                    const sortedDates = [...pendingEmailDatesRef.current].sort((a, b) => new Date(a.year, a.month, a.day) - new Date(b.year, b.month, b.day));
-                    sendBookingEmails();
-                    showBookingSuccess(sortedDates, pendingLessonInfo);
-                }
-                pendingEmailDatesRef.current = [];
-                setConflictDates([]); 
-                setCurrentConflictIndex(0); 
-                setReschedulingConflict(null); 
-                setReschedulingLessonInfo(null); 
-                setSelectedDate(null); 
-                setSelectedTime(''); 
-                setRescheduledLessons([]);
-                setPendingLessonInfo(null);
-                resetForm(); 
-            }
-        };
-
-        const handleSkipReschedule = () => {
-            // Skipping this conflict - don't add anything to pendingEmailDatesRef
-            const nextIndex = currentConflictIndex + 1;
-            if (nextIndex < conflictDates.length) {
-                setCurrentConflictIndex(nextIndex);
-                const nextConflict = conflictDates[nextIndex];
-                setReschedulingConflict(nextConflict);
-                const nextClosest = getClosestAvailableTo ? getClosestAvailableTo(nextConflict.date, selectedPool, pendingEmailDatesRef.current) : null;
-                if (nextClosest) {
-                    setCurrentDate(new Date(nextClosest.year, nextClosest.month, 1));
-                    setSelectedDate({ year: nextClosest.year, month: nextClosest.month, day: nextClosest.day });
-                    setSelectedTime(nextClosest.time);
-                } else {
-                    setCurrentDate(new Date(nextConflict.date.getFullYear(), nextConflict.date.getMonth(), 1));
-                    setSelectedDate(null);
-                    setSelectedTime('');
-                }
-            }
-            else {
-                // All conflicts done (this one skipped) - send email with current dates
-                if (pendingLessonInfo && pendingEmailDatesRef.current.length > 0) {
-                    const sortedDates = [...pendingEmailDatesRef.current].sort((a, b) => new Date(a.year, a.month, a.day) - new Date(b.year, b.month, b.day));
-                    sendBookingEmails();
-                    showBookingSuccess(sortedDates, pendingLessonInfo);
-                }
-                pendingEmailDatesRef.current = [];
-                setConflictDates([]); 
-                setCurrentConflictIndex(0); 
-                setReschedulingConflict(null); 
-                setReschedulingLessonInfo(null); 
-                setSelectedDate(null); 
-                setSelectedTime(''); 
-                setRescheduledLessons([]);
-                setPendingLessonInfo(null);
-                resetForm(); 
-            }
+            const { lessonInfo } = pending;
+            const onTaken = (taken, when) => {
+                const slots = pending.slots.filter(d => !taken.some(t => t.dateKey === slotKey(d) && t.time === d.time));
+                const conflicts = taken.map(({ dateKey, time }) => { const [y, m, d] = dateKey.split('-').map(Number), date = new Date(y, m, d); return { date, dateString: date.toLocaleDateString(), dateKey, time }; });
+                setPending({ ...pending, slots });
+                setConflictDates(conflicts);
+                setShowReview(false);
+                goToConflict(0, [...slots, ...conflicts.map(c => ({ year: c.date.getFullYear(), month: c.date.getMonth(), day: c.date.getDate(), time: c.time }))], conflicts);
+                setBookingError(`Someone else just booked ${when}. Nothing is booked yet, and your other choices are saved below. Please choose another time or skip it.`);
+            };
+            if (!(await saveBookings(pendingSlots, lessonInfo, onTaken))) return;
+            if (syncStudentFromLesson) syncStudentFromLesson(lessonInfo);
+            sendBookingEmails();
+            showBookingSuccess(pendingSlots, lessonInfo);
+            endPending();
+            resetForm();
         };
 
         const { year, month, firstDay, daysInMonth } = getMonthData(currentDate);
@@ -624,7 +578,7 @@ END:VEVENT
         return (
             <div className="calendar-container">
                 {hasFamily && <p className="lessons-link">Already booked? <a href="?lessons">See or change your lessons</a></p>}
-                {bookingError && <div className="booking-error" role="alert" ref={errorRef}>{bookingError}</div>}
+                {bookingError && !showReview && <div className="booking-error" role="alert" ref={errorRef}>{bookingError}</div>}
 
                 {/* Pool selector — must be chosen before date/time */}
                 {pools && pools.length > 0 && (
@@ -852,10 +806,10 @@ END:VEVENT
                 {reschedulingConflict && (
                     <div className="reschedule-panel">
                         <h4>Scheduling Conflict</h4>
-                        {reschedulingLessonInfo && <p style={{fontSize: '0.875rem', color: '#9a3412', marginBottom: '0.75rem'}}><strong>Lesson for:</strong> {reschedulingLessonInfo.swimmer1Name}{reschedulingLessonInfo.swimmer2Name && ` & ${reschedulingLessonInfo.swimmer2Name}`}</p>}
+                        <p style={{fontSize: '0.875rem', color: '#9a3412', marginBottom: '0.75rem'}}><strong>Lesson for:</strong> {pending.lessonInfo.swimmer1Name}{pending.lessonInfo.swimmer2Name && ` & ${pending.lessonInfo.swimmer2Name}`}</p>
 
                         <p style={{fontSize: '0.95rem', color: '#7c2d12', marginBottom: '0.5rem'}}>
-                            <strong>{reschedulingConflict.date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}{reschedulingLessonInfo?.time ? ` at ${reschedulingLessonInfo.time.toLowerCase().replace(' ', '')}` : ''} is unavailable.</strong>
+                            <strong>{reschedulingConflict.date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}{` at ${(reschedulingConflict.time || pending.lessonInfo.time).toLowerCase().replace(' ', '')}`} is unavailable.</strong>
                         </p>
                         <p style={{fontSize: '0.875rem', color: '#64748b', marginBottom: '0.25rem'}}>The next available day and time has been preselected for you. You may keep this time, select a different date/time above, or skip this conflict.</p>
                         <p style={{fontSize: '0.875rem', color: '#64748b'}}>Green highlighted days are in the same week as the conflict.</p>
@@ -872,15 +826,15 @@ END:VEVENT
                                             </select>
                                         </div>
                                         <div className="btn-row">
-                                            <button onClick={() => selectedTime && handleRescheduleComplete(selectedTime)} disabled={!selectedTime || isSaving} className="btn btn-success">{isSaving ? 'Saving…' : 'Confirm Reschedule'}</button>
-                                            <button onClick={handleSkipReschedule} disabled={isSaving} className="btn btn-secondary">Skip</button>
+                                            <button onClick={useNewTime} disabled={!selectedTime} className="btn btn-success">Use This Time</button>
+                                            <button onClick={skipConflict} className="btn btn-secondary">Skip</button>
                                         </div>
                                     </>
                                 ) : <p style={{color: '#dc2626', fontWeight: 600}}>All slots booked for this day. Select another date.</p>}
                             </>
                         )}
-                        {!selectedDate && <button onClick={handleSkipReschedule} className="btn btn-secondary" style={{marginTop: '1rem'}}>Skip This Conflict</button>}
-                        <p style={{fontSize: '0.75rem', color: '#9a3412', marginTop: '1rem'}}>Conflict {currentConflictIndex + 1} of {conflictDates.length}</p>
+                        {!selectedDate && <button onClick={skipConflict} className="btn btn-secondary" style={{marginTop: '1rem'}}>Skip This Conflict</button>}
+                        <p style={{fontSize: '0.75rem', color: '#9a3412', marginTop: '1rem'}}>Conflict {currentConflictIndex + 1} of {conflictDates.length}. Nothing is booked until the last step.</p>
                     </div>
                 )}
 
@@ -896,8 +850,18 @@ END:VEVENT
                     </Dialog>
                 )}
 
-                {showConflictModal && (
-                    <Dialog label="Scheduling conflicts"><h4 className="warning">Scheduling Conflicts Detected</h4><p>Weekly lesson booked for non-conflicting dates. The following have conflicts:</p><div className="conflict-list">{conflictDates.map((c, i) => <div key={i} className="conflict-date">{c.dateString}</div>)}</div><p style={{fontSize: '0.875rem', marginBottom: '1rem'}}>Reschedule each conflicting date individually?</p><div className="btn-row"><button onClick={() => handleConflictResolution(false)} className="btn btn-primary">Reschedule Conflicts</button><button onClick={() => handleConflictResolution(true)} className="btn btn-secondary">Skip All</button></div></Dialog>
+                {showConflictModal && pending && (
+                    <Dialog label="Scheduling conflicts"><h4 className="warning">Scheduling Conflicts Detected</h4><p><strong>Nothing is booked yet.</strong> These dates are not available at {pending.lessonInfo.time}:</p><div className="conflict-list">{conflictDates.map((c, i) => <div key={i} className="conflict-date">{c.dateString}</div>)}</div><p style={{fontSize: '0.875rem', marginBottom: '1rem'}}>Choose another time for each one, or skip them? You can check everything before booking.</p><div className="btn-row"><button onClick={() => goToConflict(0, pending.slots)} className="btn btn-primary">Reschedule Conflicts</button><button onClick={() => goToConflict(conflictDates.length, pending.slots)} className="btn btn-secondary">Skip All</button></div></Dialog>
+                )}
+
+                {showReview && pending && (
+                    <Dialog label="Book these lessons">
+                        <h4>Book {pendingSlots.length === 1 ? 'This Lesson' : `These ${pendingSlots.length} Lessons`}?</h4>
+                        <p><strong>Nothing is booked yet.</strong> Please check the dates below, then book.</p>
+                        {bookingError && <div className="booking-error" role="alert" style={{margin: '1rem 0 0'}}>{bookingError}</div>}
+                        <div className="conflict-list review-list">{pendingSlots.map(d => <div key={`${slotKey(d)}-${d.time}`} className="conflict-date">{new Date(d.year, d.month, d.day).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })} at {d.time}{d.isNew && <strong> (new time)</strong>}</div>)}</div>
+                        <div className="btn-row"><button onClick={bookPending} disabled={isSaving} className="btn btn-success">{isSaving ? 'Saving…' : pendingSlots.length === 1 ? 'Book This Lesson' : `Book These ${pendingSlots.length} Lessons`}</button><button onClick={startOver} disabled={isSaving} className="btn btn-secondary">Start Over</button></div>
+                    </Dialog>
                 )}
 
                 </> /* end pool-gated calendar section */}

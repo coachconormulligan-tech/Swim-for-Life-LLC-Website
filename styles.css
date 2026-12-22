@@ -133,6 +133,8 @@ footer { background: #0f172a; color: #94a3b8; text-align: center; padding: 2rem;
 .confirm-value { font-weight: 600; color: #334155; font-size: 0.875rem; text-align: right; }
 .conflict-list { background: #fef3c7; border-radius: 10px; padding: 1rem; margin: 1rem 0; max-height: 150px; overflow-y: auto; }
 .conflict-date { padding: 0.25rem 0; font-size: 0.875rem; color: #92400e; }
+.review-list { background: #f0f9ff; max-height: 40vh; }
+.review-list .conflict-date { color: #1e293b; }
 .reschedule-panel { margin-top: 2rem; padding: 1.5rem; background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%); border-radius: 16px; border: 2px solid #fdba74; }
 .reschedule-panel h4 { font-family: 'Playfair Display', serif; font-size: 1.25rem; color: #c2410c; margin-bottom: 1rem; }
 .admin-panel { max-width: 1200px; margin: 0 auto; padding: 2rem; }

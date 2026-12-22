@@ -3,11 +3,10 @@
 //   coach   what Coach Conor changed in the dashboard. Sent as soon as Done has saved it; kept
 //           only if sending fails, so Done can try again.
 //   family  what a family booked, or changed on its lessons page. Also sent as soon as it is
-//           saved, unless some weeks of a weekly booking have conflicts, or someone else had just
-//           booked one of the new times. Then it waits until the family has sorted that out, or
-//           leaves: closing the page (on a phone, also switching apps), or five minutes without
-//           doing anything. An email sent that way tells the family, but not Coach Conor, which
-//           changes did not go through.
+//           saved, unless someone else had just booked one of the new times on the lessons page.
+//           Then it waits until the family has sorted that out, or leaves: closing the page (on a
+//           phone, also switching apps), or five minutes without doing anything. An email sent
+//           that way tells the family, but not Coach Conor, which changes did not go through.
 // The list is kept on the device, so anything the browser couldn't send goes on the next visit.
 var ChangeEmails = (function () {
     const WAIT = 5 * 60 * 1000;

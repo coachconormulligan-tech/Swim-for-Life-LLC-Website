@@ -189,8 +189,8 @@ EMAILS (emails.js, email-template.html)
 All wording, headers, colors and sections are in emails.js. email-template.html is one
 flexible design, saved in both EmailJS templates with the subject {{subject}}:
   template_8urgsqv sends to the family, template_bj30128 sends to Coach Conor
-Nothing is saved until Done is clicked, on the lessons page or in the dashboard. The
-dashboard's unsaved changes are in App.js under "The admin's changes", and are saved by
+Changes to lessons are not saved until Done is clicked, on the lessons page or in the
+dashboard (which saves everything else right away). The dashboard's unsaved ones are in App.js under "The admin's changes", and are saved by
 saveDraft in bookings.js. changes.js then sends each family one email.
 
 firestore.rules is a reference copy. Changing it does nothing until the same rules are

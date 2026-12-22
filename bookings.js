@@ -231,7 +231,7 @@ var SwimBookings = (function () {
             // A cancelled lesson whose time is used again only drops out of sight.
             if (!is && was.data.cancelled && holders[slotId(was.data.dateKey, was.data.time)]) return;
             const slot = is && activeSlot(is.data);
-            if (slot && holders[slot].length > 1) throw new SlotTakenError([is.data]);
+            if (slot && slot !== (was && activeSlot(was.data)) && holders[slot].length > 1) throw new SlotTakenError([is.data]);
             const earlier = draft.get(id);
             const change = { ...earlier, ...extra, familyId: (is || was).familyId, before: earlier ? earlier.before : was ? was.data : null, after: is ? is.data : null, taken: false };
             // Nothing to save if it is back as it was, or was added and then cancelled

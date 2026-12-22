@@ -189,6 +189,7 @@ EMAILS (emails.js, email-template.html)
 All wording, headers, colors and sections are in emails.js. email-template.html is one
 flexible design, saved in both EmailJS templates with the subject {{subject}}:
   template_8urgsqv sends to the family, template_bj30128 sends to Coach Conor
+changes.js holds a family's changes on the lessons page so they go out as one email.
 
 firestore.rules is a reference copy. Changing it does nothing until the same rules are
 published in the Firebase console (Firestore Database -> Rules).

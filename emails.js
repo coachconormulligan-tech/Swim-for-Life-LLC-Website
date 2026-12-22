@@ -49,12 +49,12 @@ var LessonEmails = (function () {
     const swimmersOf = (l) => [[l.swimmer1Name, l.swimmer1Birthday], isGroup(l) && [l.swimmer2Name, l.swimmer2Birthday]].filter(s => s && s[0]);
 
     // Coach Conor sees full names. Parents see just the first name when the child shares their last name.
-    const names = (l, reader) => {
-        const family = splitName(l.parentName).last.toLowerCase();
-        return swimmersOf(l).map(([name]) => {
+    const names = (lessons, reader) => {
+        const all = lessons.flatMap(l => swimmersOf(l).map(([name]) => {
             const { first, last } = splitName(name);
-            return reader === 'parent' && last && last.toLowerCase() === family ? first : name.trim();
-        }).join(' & ') || (reader === 'parent' ? 'Your swimmer' : 'A swimmer');
+            return reader === 'parent' && last && last.toLowerCase() === splitName(l.parentName).last.toLowerCase() ? first : name.trim();
+        }));
+        return [...new Set(all)].join(', ').replace(/, ([^,]*)$/, ' & $1') || (reader === 'parent' ? 'Your swimmer' : 'A swimmer');
     };
 
     const poolText = (lesson, pools) => {
@@ -85,6 +85,19 @@ var LessonEmails = (function () {
     const lessonRows = (title, info, lessons) => rows(title, poolRow(info), swimmerRow(info), row('Lesson type', typeText(info.lesson)),
         row(lessons > 1 ? 'Price per lesson' : 'Price', `$${info.lesson.price}`, 'good'),
         lessons > 1 && row('Total', `$${info.lesson.price * lessons} for ${count(lessons)}`, 'good'));
+    // Several changes at once: what happened to each lesson, moved ones first.
+    const summary = ({ changes, pools }, reader) => {
+        const byDate = (list) => list.sort((a, b) => SwimBookings.lessonStart(a.from.dateKey, a.from.time) - SwimBookings.lessonStart(b.from.dateKey, b.from.time));
+        const moved = byDate(changes.filter(c => c.to)), cancelled = byDate(changes.filter(c => !c.to));
+        const several = new Set(changes.map(c => names([c.lesson], reader))).size > 1;
+        const swimmer = (c) => several && row('Swimmer', names([c.lesson], reader));
+        const poolsOf = (list, style) => [...new Set(list.map(c => poolText(c.lesson, pools)))].map(p => row('Pool', p, style));
+        const sections = [
+            moved.length > 0 && rows(moved.length > 1 ? 'Rescheduled lessons' : 'Rescheduled lesson', ...moved.flatMap(c => [swimmer(c), ...timeRows(c)]), ...poolsOf(moved)),
+            cancelled.length > 0 && rows(cancelled.length > 1 ? 'Cancelled lessons' : 'Cancelled lesson', ...cancelled.flatMap(c => [swimmer(c), row('Time', when(c.from, true), 'old')]), ...poolsOf(cancelled, 'old'))
+        ];
+        return { moved: moved.length, cancelled: cancelled.length, sections, look: moved.length ? 'moved' : 'cancelled' };
+    };
     const contactRows = (info) => rows('Family', swimmerRow(info), row('Parent', info.lesson.parentName), row('Phone', info.lesson.phone), row('Email', info.lesson.email));
 
     const BRING = box('What to bring', 'Swimsuit, goggles and a towel.\nPayment is by cash, check or Zelle.', 'good');
@@ -99,7 +112,7 @@ var LessonEmails = (function () {
                 return {
                     look: 'booked',
                     subject: one ? `${who}'s lesson has been booked for ${shortDay(slots[0])}` : `${who}'s ${count(slots.length)} have been booked, starting ${shortDay(slots[0])}`,
-                    heading: `${who}'s ${one ? 'lesson has' : 'lessons have'} been booked`,
+                    heading: one ? 'Your lesson is booked' : 'Your lessons are booked',
                     message: by === 'coach'
                         ? `Coach Conor scheduled ${one ? 'a lesson' : count(slots.length)} for ${who}${one ? ' on' : ', starting'} ${when(slots[0])}.`
                         : one ? `${who}'s lesson is scheduled for ${when(slots[0])}.` : `${who}'s ${count(slots.length)} are scheduled, starting ${when(slots[0])}.`,
@@ -110,7 +123,7 @@ var LessonEmails = (function () {
             rescheduled: (info) => ({
                 look: 'moved',
                 subject: `${info.who}'s lesson has been moved to ${info.from.dateKey === info.to.dateKey ? `${info.to.time} on ` : ''}${shortDay(info.to)}`,
-                heading: `${info.who}'s lesson has been moved`,
+                heading: 'Your lesson has been rescheduled',
                 message: info.by === 'coach'
                     ? `Coach Conor rescheduled ${info.who}'s lesson on ${when(info.from)}. It is now on ${when(info.to)}.`
                     : `${info.who}'s lesson on ${when(info.from)} has been moved to ${when(info.to)}.`,
@@ -120,7 +133,7 @@ var LessonEmails = (function () {
             updated: (info) => ({
                 look: 'info',
                 subject: `${info.who}'s ${shortDay(info.slots[0])} lesson has been modified`,
-                heading: `${info.who}'s lesson has been modified`,
+                heading: 'Your lesson has been modified',
                 message: `Coach Conor modified the details of ${info.who}'s lesson on ${when(info.slots[0])}.`,
                 sections: [rows('What changed', ...changeRows(info)), lessonRows('Lesson details now', info, 1)],
                 closing: SEE_YOU
@@ -131,7 +144,7 @@ var LessonEmails = (function () {
                 return {
                     look: 'cancelled',
                     subject: one ? `${who}'s ${shortDay(slots[0])} lesson has been cancelled` : `${who}'s ${count(slots.length)} have been cancelled`,
-                    heading: `${who}'s ${one ? 'lesson has' : 'lessons have'} been cancelled`,
+                    heading: `Your ${one ? 'lesson has' : 'lessons have'} been cancelled`,
                     message: by === 'coach' ? `Coach Conor cancelled ${who}'s ${what}.` : `${who}'s ${what} ${one ? 'has' : 'have'} been cancelled.`,
                     sections: [
                         one ? cancelledRows(info) : box('Cancelled lessons', list(slots), 'plain', true),
@@ -141,10 +154,26 @@ var LessonEmails = (function () {
                     closing: by === 'coach' ? 'If you have any questions, just reply to this email or call or text.' : 'I hope to see you at the pool another time!'
                 };
             },
+            // Several changes the family made in one visit
+            changed: (info) => {
+                const { moved, cancelled, sections, look } = summary(info, 'parent'), { who } = info;
+                const have = (n) => n === 1 ? 'has' : 'have';
+                const what = !cancelled ? 'rescheduled' : !moved ? 'cancelled' : 'changed';
+                return {
+                    look,
+                    subject: moved && cancelled ? `${who}'s lessons have been changed: ${moved} moved, ${cancelled} cancelled` : `${moved || cancelled} of ${who}'s lessons have been ${moved ? 'moved' : 'cancelled'}`,
+                    heading: `Your lessons have been ${what}`,
+                    message: moved && cancelled
+                        ? `${moved} of ${who}'s lessons ${have(moved)} been rescheduled, and ${cancelled} ${have(cancelled)} been cancelled.`
+                        : `${moved || cancelled} of ${who}'s lessons have been ${what}.`,
+                    sections: [...sections, CHANGES],
+                    closing: SEE_YOU
+                };
+            },
             link: (info) => ({
                 look: 'info',
                 subject: `Your private link for ${info.who}'s lessons`,
-                heading: `${info.who}'s lessons`,
+                heading: 'Your lessons page',
                 message: `Here is your private link to see ${info.who}'s lessons. You can also use it to reschedule or cancel.`,
                 sections: [rows('Coming up', row('Next lesson', when(info.slots[0], true)), row('Scheduled', count(info.total)), poolRow(info)), CHANGES],
                 closing: SEE_YOU
@@ -156,7 +185,7 @@ var LessonEmails = (function () {
                 return {
                     look: 'booked',
                     subject: `New booking: ${who}, ${one ? `${shortDay(slots[0])} at ${slots[0].time}` : `${count(slots.length)} from ${shortDay(slots[0])}`}`,
-                    heading: `${who}'s ${one ? 'lesson has' : 'lessons have'} been booked`,
+                    heading: 'New booking',
                     message: one ? `${parent} scheduled a lesson for ${who} on ${when(slots[0])}.` : `${parent} scheduled ${count(slots.length)} for ${who}, starting ${when(slots[0])}.`,
                     sections: [box(one ? 'New lesson' : 'New lessons', list(slots)), contactRows(info), lessonRows('Lesson details', info, slots.length)]
                 };
@@ -164,24 +193,34 @@ var LessonEmails = (function () {
             rescheduled: (info) => ({
                 look: 'moved',
                 subject: `Moved: ${info.who}, ${info.from.dateKey === info.to.dateKey ? `${shortDay(info.from)}, ${info.from.time} to ${info.to.time}` : `${shortDay(info.from)} to ${shortDay(info.to)}`}`,
-                heading: `${info.who}'s lesson has been moved`,
+                heading: 'Lesson rescheduled',
                 message: `${info.parent} rescheduled ${info.who}'s lesson on ${when(info.from)}. It has been moved to ${when(info.to)}.`,
                 sections: [rows('What changed', ...moveRows(info)), contactRows(info)]
             }),
             cancelled: (info) => ({
                 look: 'cancelled',
                 subject: `Cancelled: ${info.who}, ${shortDay(info.slots[0])} at ${info.slots[0].time}`,
-                heading: `${info.who}'s lesson has been cancelled`,
+                heading: 'Lesson cancelled',
                 message: `${info.parent} cancelled ${info.who}'s lesson on ${when(info.slots[0])}. That time is open for booking again.`,
                 sections: [cancelledRows(info), contactRows(info)]
-            })
+            }),
+            changed: (info) => {
+                const { moved, cancelled, sections, look } = summary(info, 'coach'), { who, parent } = info;
+                return {
+                    look,
+                    subject: moved && cancelled ? `Changed: ${who}, ${moved} moved, ${cancelled} cancelled` : `${moved ? 'Moved' : 'Cancelled'}: ${who}, ${count(moved || cancelled)}`,
+                    heading: `Lessons ${!cancelled ? 'rescheduled' : !moved ? 'cancelled' : 'changed'}`,
+                    message: `${parent} ${moved && cancelled ? `rescheduled ${moved} of ${who}'s lessons and cancelled ${cancelled}` : `${moved ? 'rescheduled' : 'cancelled'} ${moved || cancelled} of ${who}'s lessons`}. The old times are open for booking again.`,
+                    sections: [...sections, contactRows(info)]
+                };
+            }
         }
     };
 
     // Turns an email into the fields the EmailJS design expects.
     const compose = (reader, kind, info) => {
         const familyPage = SwimBookings.familyPath(info.familyId);
-        const { look, sections, button, closing, ...text } = write[reader][kind]({ ...info, who: names(info.lesson, reader), parent: info.lesson.parentName || 'A parent', familyPage });
+        const { look, sections, button, closing, ...text } = write[reader][kind]({ ...info, who: names(info.changes ? info.changes.map(c => c.lesson) : [info.lesson], reader), parent: info.lesson.parentName || 'A parent', familyPage });
         const [buttonText, page] = button || (reader === 'parent' ? ['See, reschedule or cancel lessons', familyPage] : ['Open the dashboard', '?admin']);
         const greeting = reader === 'parent' ? `Hi ${splitName(info.lesson.parentName).first || 'there'},` : '';
         return {
@@ -195,23 +234,38 @@ var LessonEmails = (function () {
         };
     };
 
+    // `leaving` is for a page that is closing: the browser finishes sending after it is gone.
+    const deliver = async (template, fields, leaving) => {
+        if (!leaving) return emailjs.send(SERVICE, template, fields);
+        const response = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+            method: 'POST', keepalive: true, headers: { 'Content-type': 'application/json' },
+            body: JSON.stringify({ user_id: EMAILJS_PUBLIC_KEY, service_id: SERVICE, template_id: template, template_params: fields })
+        });
+        if (!response.ok) throw new Error(await response.text());
+    };
     const toFamily = async (kind, info) => {
         if (!info.lesson.email) throw new Error('No email address for this family');
-        return emailjs.send(SERVICE, TO_FAMILY, compose('parent', kind, info));
+        return deliver(TO_FAMILY, compose('parent', kind, info), info.leaving);
     };
-    const toCoach = async (kind, info) => emailjs.send(SERVICE, TO_COACH, compose('coach', kind, info));
+    const toCoach = async (kind, info) => deliver(TO_COACH, compose('coach', kind, info), info.leaving);
 
-    // For changes a family makes: tells them and Coach Conor. Resolves to whether the
-    // family's copy was sent; the change itself is already saved either way.
+    // For what a family does: tells them and Coach Conor. Resolves to who was told; whatever
+    // they did is already saved either way.
     const tellBoth = async (kind, info) => {
-        const coach = toCoach(kind, { ...info, by: 'family' }).catch(e => console.error('Coach email failed:', e));
-        const sent = await toFamily(kind, { ...info, by: 'family' }).then(() => true, e => { console.error('Family email failed:', e); return false; });
-        await coach;
-        return sent;
+        const attempt = (send, who) => send(kind, { ...info, by: 'family' }).then(() => true, e => { console.error(`Email to ${who} failed:`, e); return false; });
+        const [coach, family] = await Promise.all([attempt(toCoach, 'coach'), attempt(toFamily, 'family')]);
+        return { coach, family };
+    };
+    // One email for everything a family changed: [{ lesson, from, to }], `to` null if cancelled.
+    const tellChanges = (changes, pools, leaving) => {
+        const [{ lesson, from, to }] = changes;
+        const info = { lesson, familyId: lesson.familyId, pools, leaving };
+        if (changes.length > 1) return tellBoth('changed', { ...info, changes });
+        return to ? tellBoth('rescheduled', { ...info, from, to }) : tellBoth('cancelled', { ...info, slots: [from] });
     };
 
     // Whether an edit changed any detail that an email would show.
     const detailsChanged = (before, lesson, pools) => changeRows({ before, lesson, pools }).length > 0;
 
-    return { toFamily, tellBoth, detailsChanged };
+    return { toFamily, tellBoth, tellChanges, detailsChanged };
 })();

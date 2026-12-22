@@ -371,7 +371,7 @@
         const sendBookingEmails = async (lessonInfo, bookedDates) => {
             setEmailFailed(false);
             const slots = bookedDates.map(d => ({ dateKey: `${d.year}-${d.month}-${d.day}`, time: d.time }));
-            setEmailFailed(!(await LessonEmails.tellBoth('booked', { lesson: lessonInfo, familyId: familyIdRef.current, slots, pools })));
+            setEmailFailed(!(await LessonEmails.tellBoth('booked', { lesson: lessonInfo, familyId: familyIdRef.current, slots, pools })).family);
         };
 
         // Generate ICS content string

@@ -110,6 +110,22 @@
         const [changeResult, setChangeResult] = useState('');
         const lessons = getUpcomingLessons(familySchedule.booked, familySchedule.cancelled, pools);
         const homePage = window.location.pathname;
+        // Changes not emailed yet (see changes.js)
+        const [unsent, setUnsent] = useState(() => LessonChanges.pending().length);
+        const [isSending, setIsSending] = useState(false);
+        useEffect(() => {
+            const update = ({ detail }) => {
+                setUnsent(LessonChanges.pending().length);
+                if (detail) setChangeResult({
+                    sent: "All done. We've emailed you a confirmation of your changes.",
+                    partial: 'Your changes are saved and Coach Conor has been told, but your confirmation email could not be sent.',
+                    failed: 'Your changes are saved, but the email could not be sent. Please click Done to try again.'
+                }[detail]);
+            };
+            window.addEventListener('lessonchanges', update);
+            return () => window.removeEventListener('lessonchanges', update);
+        }, []);
+        const finish = async () => { setIsSending(true); await LessonChanges.send(); setIsSending(false); };
         useEffect(() => { document.title = 'Your lessons | Swim for Life'; }, []);
 
         const finishChange = async (to) => {
@@ -121,8 +137,7 @@
                 ? `${item.swimmerNames}'s lesson on ${dayLabel(from.dateKey)} at ${from.time} has been moved to ${dayLabel(to.dateKey)} at ${to.time}.`
                 : `${item.swimmerNames}'s lesson on ${dayLabel(from.dateKey)} at ${from.time} has been cancelled.`;
             setChangeResult(done);
-            const sent = await LessonEmails.tellBoth(action === 'move' ? 'rescheduled' : 'cancelled', { lesson: item.lesson, familyId: item.lesson.familyId, from, to, slots: [from], pools });
-            setChangeResult(`${done} ${sent ? "We've emailed you a confirmation." : 'The change is saved, but the confirmation email could not be sent.'}`);
+            LessonChanges.add({ lesson: item.lesson, from, to }, pools);
         };
         const start = (action, item) => { setChangeResult(''); setChanging({ action, item }); };
 
@@ -156,8 +171,14 @@
                         </div>
                     </>}
                     <a className="btn btn-primary lessons-book" href={homePage}>Book more lessons</a>
-                    {state === 'ready' && <button type="button" className="lessons-forget" onClick={() => { setChangeResult(''); forgetFamily(); }}>Shared computer? Remove my details from this device</button>}
+                    {state === 'ready' && <button type="button" className="lessons-forget" onClick={async () => { await finish(); setChangeResult(''); forgetFamily(); }}>Shared computer? Remove my details from this device</button>}
                 </main>
+                {unsent > 0 && (
+                    <div className="unsent-changes" role="region" aria-label="Changes not emailed yet">
+                        <p><strong>{unsent === 1 ? '1 change saved.' : `${unsent} changes saved.`}</strong> Keep making changes, or click Done to get one email with all of them.</p>
+                        <button type="button" className="btn btn-success" disabled={isSending} onClick={finish}>{isSending ? 'Sending…' : 'Done'}</button>
+                    </div>
+                )}
                 {changing && <ChangeLessonDialog {...{changing, getOpenTimes, getDaySlots, finishChange}} onClose={() => setChanging(null)} />}
             </div>
         );

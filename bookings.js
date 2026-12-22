@@ -296,6 +296,6 @@ var SwimBookings = (function () {
     return {
         SlotTakenError, newFamilyId, rememberedFamilies, rememberFamily, forgetFamilies, familyPath, familyFromLink,
         indexLessons, watchSlots, watchAllLessons, watchFamily, createBookings,
-        isUpcoming, canChangeOnline, changeLesson, addMissingOwners, withIds, saveChanges, deleteAll, getBackup, moveOldBookings
+        lessonStart, isUpcoming, canChangeOnline, changeLesson, addMissingOwners, withIds, saveChanges, deleteAll, getBackup, moveOldBookings
     };
 })();

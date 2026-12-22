@@ -24,4 +24,5 @@ try {
 }
 
 // Initialize EmailJS
-emailjs.init('m13Tjtg2maUWTyjPA');
+var EMAILJS_PUBLIC_KEY = 'm13Tjtg2maUWTyjPA'; // public by design
+emailjs.init(EMAILJS_PUBLIC_KEY);

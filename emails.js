@@ -64,7 +64,9 @@ var LessonEmails = (function () {
     };
     const swimmerText = (lesson) => swimmersOf(lesson).map(([name, birthday]) => birthday ? `${name} (age ${calculateAge(birthday)})` : name).join('\n');
     const typeText = (lesson) => isGroup(lesson) ? 'Group (2 swimmers), 30 minutes' : 'Private (1 swimmer), 30 minutes';
-    const poolRow = ({ lesson, pools }) => row('Pool', poolText(lesson, pools));
+    // Where the lesson is comes first in every email, before the other sections.
+    const poolSection = (text) => text && rows('Location', row('Pool', text));
+    const location = ({ lesson, pools }) => poolSection(poolText(lesson, pools));
     const swimmerRow = ({ lesson }) => row(isGroup(lesson) ? 'Swimmers' : 'Swimmer', swimmerText(lesson));
 
     // Each detail that differs from `before`, the lesson as it was: the old one crossed out,
@@ -79,11 +81,11 @@ var LessonEmails = (function () {
         return plain(was) === plain(now) ? [] : [row(`Old ${label}`, was, 'old'), row(`New ${label}`, now || 'None')];
     });
     const timeRows = ({ from, to }) => [row('Old time', when(from, true), 'old'), row('New time', when(to, true))];
-    // The pool is listed after a move unless it is already there as one of the changes.
-    const moveRows = (info) => [...timeRows(info), ...changeRows(info),
-        (!info.before || info.before.poolId === info.lesson.poolId) && poolRow(info)];
-    const cancelledRows = (info) => rows('Cancelled lesson', row('Time', when(info.slots[0], true), 'cancelled'), poolRow(info));
-    const lessonRows = (title, info, lessons) => rows(title, poolRow(info), swimmerRow(info), row('Lesson type', typeText(info.lesson)),
+    // A move starts with the pool unless it is already there as one of the changes.
+    const moveSections = (info) => [(!info.before || info.before.poolId === info.lesson.poolId) && location(info),
+        rows('What changed', ...timeRows(info), ...changeRows(info))];
+    const cancelledSections = (info) => [location(info), rows('Cancelled lesson', row('Time', when(info.slots[0], true), 'cancelled'))];
+    const lessonRows = (title, info, lessons) => rows(title, swimmerRow(info), row('Lesson type', typeText(info.lesson)),
         row(lessons > 1 ? 'Price per lesson' : 'Price', `$${info.lesson.price}`, 'good'),
         lessons > 1 && row('Total', `$${info.lesson.price * lessons} for ${count(lessons)}`, 'good'));
     // Several changes at once. Each is { lesson, from, to, before }, as in changes.js.
@@ -101,9 +103,9 @@ var LessonEmails = (function () {
         const details = (c) => changeRows({ ...c, pools });
         const sections = groups.flatMap(({ kind, list }) => kind === 'rescheduled' || kind === 'modified'
             // Each of these gets its own section so the old and new details stay together
-            ? list.map((c, i) => rows(i ? '' : title(kind, list), swimmer(c), ...(kind === 'modified' ? [row('Time', when(c.to, true))] : timeRows(c)), ...details(c), pool(c)))
-            : [rows(title(kind, list), ...list.flatMap(c => [row(severalSwimmers ? names([c.lesson], reader) : 'Time', when(c.to || c.from, true), kind === 'cancelled' && 'cancelled'), pool(c)]))]);
-        if (onePool && poolNames[0]) sections.push(rows('Location', row('Pool', poolNames[0])));
+            ? list.map((c, i) => rows(i ? '' : title(kind, list), swimmer(c), pool(c), ...(kind === 'modified' ? [row('Time', when(c.to, true))] : timeRows(c)), ...details(c)))
+            : [rows(title(kind, list), ...list.flatMap(c => [pool(c), row(severalSwimmers ? names([c.lesson], reader) : 'Time', when(c.to || c.from, true), kind === 'cancelled' && 'cancelled')]))]);
+        if (onePool) sections.unshift(poolSection(poolNames[0]));
         const only = groups.length === 1 ? groups[0].kind : null, n = changes.length;
         const past = { booked: 'scheduled', rescheduled: 'rescheduled', modified: 'modified', cancelled: 'cancelled' };
         return {
@@ -135,7 +137,7 @@ var LessonEmails = (function () {
                     message: by === 'coach'
                         ? `Coach Conor scheduled ${one ? 'a lesson' : count(slots.length)} for ${who}${one ? ' on' : ', starting'} ${when(slots[0])}.`
                         : one ? `${who}'s lesson is scheduled for ${when(slots[0])}.` : `${who}'s ${count(slots.length)} are scheduled, starting ${when(slots[0])}.`,
-                    sections: [box(one ? 'Your new lesson' : 'Your new lessons', list(slots)), lessonRows('Lesson details', info, slots.length), BRING, CHANGES],
+                    sections: [location(info), box(one ? 'Your new lesson' : 'Your new lessons', list(slots)), lessonRows('Lesson details', info, slots.length), BRING, CHANGES],
                     closing: SEE_YOU
                 };
             },
@@ -146,7 +148,7 @@ var LessonEmails = (function () {
                 message: info.by === 'coach'
                     ? `Coach Conor rescheduled ${info.who}'s lesson on ${when(info.from)}. It is now on ${when(info.to)}.`
                     : `${info.who}'s lesson on ${when(info.from)} has been moved to ${when(info.to)}.`,
-                sections: [rows('What changed', ...moveRows(info)), CHANGES],
+                sections: [...moveSections(info), CHANGES],
                 closing: SEE_YOU
             }),
             updated: (info) => ({
@@ -154,7 +156,7 @@ var LessonEmails = (function () {
                 subject: `${info.who}'s ${shortDay(info.slots[0])} lesson has been modified`,
                 heading: 'Your lesson has been modified',
                 message: `Coach Conor modified the details of ${info.who}'s lesson on ${when(info.slots[0])}.`,
-                sections: [rows('What changed', ...changeRows(info)), lessonRows('Lesson details now', info, 1)],
+                sections: [location(info), rows('What changed', ...changeRows(info)), lessonRows('Lesson details now', info, 1)],
                 closing: SEE_YOU
             }),
             cancelled: (info) => ({
@@ -162,7 +164,7 @@ var LessonEmails = (function () {
                 subject: `${info.who}'s ${shortDay(info.slots[0])} lesson has been cancelled`,
                 heading: 'Your lesson has been cancelled',
                 message: `${info.by === 'coach' ? `Coach Conor cancelled ${info.who}'s lesson on ${when(info.slots[0])}` : `${info.who}'s lesson on ${when(info.slots[0])} has been cancelled`}.`,
-                sections: [cancelledRows(info), info.by !== 'coach' && box('Cancelled by mistake?', 'You can book again online, or call or text 919-695-1534.', 'note')],
+                sections: [...cancelledSections(info), info.by !== 'coach' && box('Cancelled by mistake?', 'You can book again online, or call or text 919-695-1534.', 'note')],
                 button: ['See your other lessons', info.familyPage],
                 closing: info.by === 'coach' ? 'If you have any questions, just reply to this email or call or text.' : 'I hope to see you at the pool another time!'
             }),
@@ -195,7 +197,7 @@ var LessonEmails = (function () {
                 subject: `Your private link for ${info.who}'s lessons`,
                 heading: 'Your lessons page',
                 message: `Here is your private link to see ${info.who}'s lessons. You can also use it to reschedule or cancel.`,
-                sections: [rows('Coming up', row('Next lesson', when(info.slots[0], true)), row('Scheduled', count(info.total)), poolRow(info)), CHANGES],
+                sections: [location(info), rows('Coming up', row('Next lesson', when(info.slots[0], true)), row('Scheduled', count(info.total))), CHANGES],
                 closing: SEE_YOU
             })
         },
@@ -207,7 +209,7 @@ var LessonEmails = (function () {
                     subject: `New booking: ${who}, ${one ? `${shortDay(slots[0])} at ${slots[0].time}` : `${count(slots.length)} from ${shortDay(slots[0])}`}`,
                     heading: 'New booking',
                     message: one ? `${parent} scheduled a lesson for ${who} on ${when(slots[0])}.` : `${parent} scheduled ${count(slots.length)} for ${who}, starting ${when(slots[0])}.`,
-                    sections: [box(one ? 'New lesson' : 'New lessons', list(slots)), contactRows(info), lessonRows('Lesson details', info, slots.length)]
+                    sections: [location(info), box(one ? 'New lesson' : 'New lessons', list(slots)), contactRows(info), lessonRows('Lesson details', info, slots.length)]
                 };
             },
             rescheduled: (info) => ({
@@ -215,14 +217,14 @@ var LessonEmails = (function () {
                 subject: `Moved: ${info.who}, ${info.from.dateKey === info.to.dateKey ? `${shortDay(info.from)}, ${info.from.time} to ${info.to.time}` : `${shortDay(info.from)} to ${shortDay(info.to)}`}`,
                 heading: 'Lesson rescheduled',
                 message: `${info.parent} rescheduled ${info.who}'s lesson on ${when(info.from)}. It has been moved to ${when(info.to)}.`,
-                sections: [rows('What changed', ...moveRows(info)), contactRows(info)]
+                sections: [...moveSections(info), contactRows(info)]
             }),
             cancelled: (info) => ({
                 look: 'cancelled',
                 subject: `Cancelled: ${info.who}, ${shortDay(info.slots[0])} at ${info.slots[0].time}`,
                 heading: 'Lesson cancelled',
                 message: `${info.parent} cancelled ${info.who}'s lesson on ${when(info.slots[0])}. That time is open for booking again.`,
-                sections: [cancelledRows(info), contactRows(info)]
+                sections: [...cancelledSections(info), contactRows(info)]
             }),
             changed: (info) => {
                 const { sections, only, n, look, tally, did } = summary(info, 'coach'), { who, parent } = info;

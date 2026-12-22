@@ -83,10 +83,12 @@
             return poolSettings[selectedAdminPool][key] ?? fallback;
         };
 
-        const updatePoolSetting = (key, value) => {
+        const updatePoolSetting = (key, value) => updatePoolSettingsTogether({ [key]: value });
+        // To change several at once. Separate calls would each start from the old settings, so only the last would stick.
+        const updatePoolSettingsTogether = (changes) => {
             if (!selectedAdminPool) return;
             const current = poolSettings && poolSettings[selectedAdminPool] ? poolSettings[selectedAdminPool] : { weekdayTimeSettings: {}, dateWindowStart: '', dateWindowEnd: '', blockedDates: [], blockedWeekdays: [] };
-            const newPs = { ...(poolSettings || {}), [selectedAdminPool]: { ...current, [key]: value } };
+            const newPs = { ...(poolSettings || {}), [selectedAdminPool]: { ...current, ...changes } };
             setPoolSettings(newPs);
             savePoolSettings(newPs);
         };
@@ -145,8 +147,7 @@
 
         const handleClearWindow = () => {
             if (selectedAdminPool) {
-                updatePoolSetting('dateWindowStart', '');
-                updatePoolSetting('dateWindowEnd', '');
+                updatePoolSettingsTogether({ dateWindowStart: '', dateWindowEnd: '' });
             } else {
                 setDateWindowStart('');
                 setDateWindowEnd('');

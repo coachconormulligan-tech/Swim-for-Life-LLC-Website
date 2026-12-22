@@ -206,3 +206,6 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 .my-lesson-actions button.cancel:hover { background: #fef2f2; }
 .my-lesson-result { background: #ecfdf5; color: #065f46; border-radius: 8px; padding: 0.75rem 1rem; font-size: 0.9rem; line-height: 1.5; }
 .family-change { color: #92400e; font-size: 0.75rem; font-weight: 600; margin-bottom: 0.25rem; }
+
+/* First and last name side by side, stacked on phones */
+.name-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); column-gap: 1rem; }

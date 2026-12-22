@@ -1543,7 +1543,7 @@ END:VEVENT
                 years: Array.from(s.years),
                 parents: Object.values(s.parents),
                 lessons: s.lessons.sort((a, b) => a.date - b.date)
-            })).sort((a, b) => getLastName(a.name).localeCompare(getLastName(b.name)) || a.name.localeCompare(b.name));
+            })).sort((a, b) => getFamilyLastName(a).localeCompare(getFamilyLastName(b)) || a.name.localeCompare(b.name));
         };
 
         const updateStudentNote = async (studentKey, note) => {
@@ -2169,7 +2169,7 @@ END:VEVENT
                                             <div style={{marginBottom: '1rem'}}>
                                                 <input 
                                                     type="text" 
-                                                    placeholder="Search students..." 
+                                                    placeholder="Search by swimmer or parent..."
                                                     value={studentSearch}
                                                     onChange={(e) => setStudentSearch(e.target.value)}
                                                     style={{width: '100%', padding: '0.75rem 1rem', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '0.875rem', fontFamily: 'inherit'}}
@@ -2177,7 +2177,7 @@ END:VEVENT
                                             </div>
                                             <div style={{maxHeight: '500px', overflowY: 'auto'}}>
                                                 {allStudents
-                                                    .filter(s => s.name.toLowerCase().includes(studentSearch.toLowerCase()))
+                                                    .filter(s => [s.name, ...s.parents.map(p => p.name)].join(' ').toLowerCase().includes(studentSearch.toLowerCase()))
                                                     .map((student, i) => {
                                                         const studentKey = student.name.toLowerCase().trim();
                                                         const isSelected = selectedStudentKey === studentKey;
@@ -2202,6 +2202,7 @@ END:VEVENT
                                                                             {student.name}
                                                                             {hasNotes && <span style={{marginLeft: '0.5rem', color: '#f59e0b'}}>📝</span>}
                                                                         </div>
+                                                                        {student.parents.length > 0 && <div style={{fontSize: '0.8rem', color: '#475569'}}>Parent: {student.parents.map(p => p.name).join(', ')}</div>}
                                                                         <div style={{fontSize: '0.75rem', color: '#64748b'}}>
                                                                             {student.totalLessons} lesson{student.totalLessons !== 1 ? 's' : ''} 
                                                                             {student.upcomingLessons > 0 && <span style={{color: '#059669'}}> • {student.upcomingLessons} upcoming</span>}
@@ -2216,7 +2217,7 @@ END:VEVENT
                                                             </div>
                                                         );
                                                     })}
-                                                {allStudents.filter(s => s.name.toLowerCase().includes(studentSearch.toLowerCase())).length === 0 && (
+                                                {allStudents.filter(s => [s.name, ...s.parents.map(p => p.name)].join(' ').toLowerCase().includes(studentSearch.toLowerCase())).length === 0 && (
                                                     <div style={{textAlign: 'center', padding: '2rem', color: '#64748b'}}>
                                                         {studentSearch ? 'No students found' : 'No students yet'}
                                                     </div>

@@ -2,9 +2,10 @@
 // (email-template-parent.html) and one for Coach Conor (email-template-coach.html). The
 // site fills in their fields:
 //
-//   both     {{subject}} {{heading}} {{message}} {{details}} {{parent_email}}
-//   parents  {{greeting}} {{button_text}} {{link_path}} {{note}}
-//   coach    {{swimmer_info}} {{parent_name}} {{parent_phone}}
+//   both     {{subject}} {{heading}} {{message}} {{details_title}} {{details}} {{pool_name}}
+//            {{pool_address}} {{swimmer_info}} {{lesson_type}} {{price_per_lesson}} {{parent_email}}
+//   parents  {{greeting}} {{button_text}} {{link_path}} {{note_title}} {{note}}
+//   coach    {{parent_name}} {{parent_phone}}
 //
 // To change what an email says, edit this file. The designs only need changing in EmailJS if
 // you want them to look different. Buttons always go to swimforlifellc.com.
@@ -13,8 +14,10 @@ var LessonEmails = (function () {
     const TO_FAMILY = 'template_8urgsqv'; // goes to {{parent_email}}
     const TO_COACH = 'template_bj30128';  // goes to Coach Conor
 
-    const CHANGE_NOTE = 'You can reschedule or cancel online up to 24 hours before a lesson. After that, please call or text 919-695-1534.';
-    const BRING_NOTE = `Please bring a swimsuit, goggles and a towel. Payment is by cash, check or Zelle.\n\n${CHANGE_NOTE}`;
+    const BRING = {
+        note_title: 'What to Bring',
+        note: '— Swimsuit\n— Goggles\n— Towel\n\nPayment is by cash, check or Zelle.'
+    };
 
     const swimmers = (l) => [l.swimmer1Name, l.lessonType === 'group' && l.swimmer2Name].filter(Boolean).join(' & ') || 'Your swimmer';
     const day = (slot, withYear) => {
@@ -23,10 +26,6 @@ var LessonEmails = (function () {
     };
     const when = (slot, withYear) => `${day(slot, withYear)} at ${slot.time}`;
     const numbered = (slots) => slots.map((s, i) => `${slots.length > 1 ? `${i + 1}. ` : ''}${when(s, true)}`).join('\n');
-    const place = (l, pools) => {
-        const pool = (pools || []).find(p => p.id === l.poolId);
-        return pool ? `Pool: ${pool.name}${pool.address ? `, ${pool.address}` : ''}` : '';
-    };
     const lines = (...parts) => parts.filter(Boolean).join('\n');
     const count = (n) => `${n} lesson${n === 1 ? '' : 's'}`;
 
@@ -34,7 +33,7 @@ var LessonEmails = (function () {
     // `reader` is who the email is for: parents are told about their swimmer's lesson, and
     // Coach Conor is told who did what.
     const write = {
-        booked: ({ by, reader, lesson, slots, pools }) => {
+        booked: ({ by, reader, lesson, slots }) => {
             const who = swimmers(lesson), one = slots.length === 1;
             return {
                 subject: `${one ? 'Lesson' : 'Lessons'} scheduled: ${who}`,
@@ -43,13 +42,12 @@ var LessonEmails = (function () {
                     ? `Coach Conor scheduled ${one ? 'a lesson' : count(slots.length)} for ${who}${one ? ' on' : ', starting'} ${when(slots[0])}.`
                     : reader === 'parent' ? (one ? `${who}'s lesson is scheduled for ${when(slots[0])}.` : `${who}'s ${count(slots.length)} are scheduled, starting ${when(slots[0])}.`)
                     : one ? `${who} scheduled a lesson for ${when(slots[0])}.` : `${who} scheduled ${count(slots.length)}, starting ${when(slots[0])}.`,
-                details: lines(numbered(slots), '\u00a0', place(lesson, pools),
-                    `${lesson.lessonType === 'group' ? 'Group (2 swimmers)' : 'Private (1 swimmer)'}, 30 minutes`,
-                    one ? `Price: $${lesson.price}` : `Price: $${lesson.price} per lesson, $${lesson.price * slots.length} total`),
-                note: BRING_NOTE
+                details_title: one ? 'Newly Booked Lesson' : 'Newly Booked Lessons',
+                details: lines(numbered(slots), !one && `Total: $${lesson.price * slots.length} for ${count(slots.length)}`),
+                ...BRING
             };
         },
-        rescheduled: ({ by, reader, lesson, from, to, pools }) => {
+        rescheduled: ({ by, reader, lesson, from, to }) => {
             const who = swimmers(lesson);
             return {
                 subject: `Lesson rescheduled: ${who}`,
@@ -58,18 +56,20 @@ var LessonEmails = (function () {
                     ? `Coach Conor rescheduled ${who}'s lesson on ${when(from)}. It is now on ${when(to)}.`
                     : reader === 'parent' ? `${who}'s lesson on ${when(from)} has been moved to ${when(to)}.`
                     : `${who} rescheduled their lesson on ${when(from)}. They moved it to ${when(to)}.`,
-                details: lines(`Old time: ${when(from, true)}`, `New time: ${when(to, true)}`, place(lesson, pools)),
-                note: CHANGE_NOTE
+                details_title: 'Updated Lesson Time',
+                details: lines(`Old time: ${when(from, true)}`, `New time: ${when(to, true)}`),
+                ...BRING
             };
         },
-        updated: ({ lesson, slots, pools }) => ({
+        updated: ({ lesson, slots }) => ({
             subject: `Lesson updated: ${swimmers(lesson)}`,
             heading: 'Lesson updated',
             message: `Coach Conor updated the details of ${swimmers(lesson)}'s lesson on ${when(slots[0])}.`,
-            details: lines(when(slots[0], true), place(lesson, pools), `${lesson.lessonType === 'group' ? 'Group (2 swimmers)' : 'Private (1 swimmer)'}, 30 minutes`, `Price: $${lesson.price}`),
-            note: CHANGE_NOTE
+            details_title: 'Lesson',
+            details: when(slots[0], true),
+            ...BRING
         }),
-        cancelled: ({ by, reader, lesson, slots, pools }) => {
+        cancelled: ({ by, reader, lesson, slots }) => {
             const who = swimmers(lesson), one = slots.length === 1;
             const what = one ? `lesson on ${when(slots[0])}` : `${count(slots.length)} listed below`;
             return {
@@ -78,28 +78,44 @@ var LessonEmails = (function () {
                 message: by === 'coach' ? `Coach Conor cancelled ${who}'s ${what}.`
                     : reader === 'parent' ? `${who}'s ${what} ${one ? 'has' : 'have'} been cancelled.`
                     : `${who} cancelled their ${what}.`,
-                details: lines(one ? `Cancelled: ${when(slots[0], true)}` : numbered(slots), place(lesson, pools)),
-                note: by === 'coach' ? 'If you have any questions, please call or text 919-695-1534.' : 'If this was a mistake, you can book again online, or call or text 919-695-1534.'
+                details_title: one ? 'Cancelled Lesson' : 'Cancelled Lessons',
+                details: numbered(slots),
+                note_title: by === 'coach' ? 'Questions?' : 'Cancelled by Mistake?',
+                note: by === 'coach' ? 'Please call or text 919-695-1534.' : 'You can book again online, or call or text 919-695-1534.'
             };
         },
-        link: ({ lesson, slots, total, pools }) => ({
+        link: ({ lesson, slots, total }) => ({
             subject: `Your lessons: ${swimmers(lesson)}`,
             heading: 'Your lessons',
             message: `Here is your private link to see ${swimmers(lesson)}'s lessons. You can also use it to reschedule or cancel.`,
-            details: lines(`Next lesson: ${when(slots[0], true)}`, place(lesson, pools), `${count(total)} coming up`),
-            note: CHANGE_NOTE
+            details_title: 'Next Lesson',
+            details: lines(when(slots[0], true), `${count(total)} coming up`),
+            ...BRING
         })
     };
 
-    const compose = (kind, info) => write[kind](info);
+    const compose = (kind, info) => {
+        const { lesson, pools } = info;
+        const pool = (pools || []).find(p => p.id === lesson.poolId) || {};
+        const isGroup = lesson.lessonType === 'group';
+        return {
+            ...write[kind](info),
+            pool_name: pool.name || 'Coach Conor will confirm the pool',
+            pool_address: pool.address || '',
+            swimmer_info: [[lesson.swimmer1Name, lesson.swimmer1Birthday], isGroup && [lesson.swimmer2Name, lesson.swimmer2Birthday]]
+                .filter(s => s && s[0]).map(([name, birthday]) => birthday ? `${name} (age ${calculateAge(birthday)})` : name).join('\n') || 'Not given',
+            lesson_type: isGroup ? 'Group (2 swimmers), 30 minutes' : 'Private (1 swimmer), 30 minutes',
+            price_per_lesson: `$${lesson.price}`,
+            parent_email: lesson.email || 'Not given'
+        };
+    };
 
     const toFamily = async (kind, info) => {
         const { lesson, familyId } = info;
         if (!lesson.email) throw new Error('No email address for this family');
         return emailjs.send(SERVICE, TO_FAMILY, {
             ...compose(kind, { ...info, reader: 'parent' }),
-            parent_email: lesson.email,
-            greeting: lesson.parentName ? `Hi ${lesson.parentName},` : 'Hi,',
+            greeting: lesson.parentName ? `Hi ${splitName(lesson.parentName).first},` : 'Hi,',
             button_text: 'See, reschedule or cancel lessons',
             link_path: SwimBookings.familyPath(familyId)
         });
@@ -107,15 +123,10 @@ var LessonEmails = (function () {
 
     const toCoach = async (kind, info) => {
         const { lesson } = info;
-        const { subject, heading, message, details } = compose(kind, { ...info, reader: 'coach' });
-        const swimmerInfo = [[lesson.swimmer1Name, lesson.swimmer1Birthday], lesson.lessonType === 'group' && [lesson.swimmer2Name, lesson.swimmer2Birthday]]
-            .filter(s => s && s[0]).map(([name, birthday]) => birthday ? `${name} (age ${calculateAge(birthday)})` : name).join('\n');
         return emailjs.send(SERVICE, TO_COACH, {
-            subject, heading, message, details,
-            swimmer_info: swimmerInfo || 'Not given',
+            ...compose(kind, { ...info, reader: 'coach' }),
             parent_name: lesson.parentName || 'Not given',
-            parent_phone: lesson.phone || 'Not given',
-            parent_email: lesson.email || 'Not given'
+            parent_phone: lesson.phone || 'Not given'
         });
     };
 

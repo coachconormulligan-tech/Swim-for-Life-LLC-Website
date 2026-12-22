@@ -46,7 +46,14 @@ const calculateAge = (birthday) => { if (!birthday) return ''; const today = new
 const formatBirthday = (birthday) => { if (!birthday) return ''; const d = new Date(birthday); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; };
 
 // Extract the last word of a full name for last-name sorting/display (e.g. "Mary Jane Smith" -> "Smith").
-const getLastName = (name) => { if (!name) return ''; const parts = name.trim().split(/\s+/); return parts[parts.length - 1]; };
+
+// Parent names are saved whole ("Pat Smith") and split at the last space where needed.
+const splitName = (name) => {
+    const full = (name || '').trim().replace(/\s+/g, ' '), i = full.lastIndexOf(' ');
+    return i < 0 ? { first: full, last: '' } : { first: full.slice(0, i), last: full.slice(i + 1) };
+};
+// Swimmers are often entered by first name only, so use the parent's last name for those.
+const getFamilyLastName = (student) => splitName(student.name).last || (student.parents || []).map(p => splitName(p.name).last).find(Boolean) || student.name || '';
 
 // Every active (non-cancelled), non-past lesson, soonest first. On the public site this is
 // given only the family's own lessons (see bookings.js), so it covers all their swimmers.

@@ -57,6 +57,21 @@
             ? poolSettings[selectedPool].dateWindowEnd
             : dateWindowEnd;
 
+        // The first day with a free time at this pool, or null when there isn't one.
+        // (getFirstAvailableDate falls back to today, which can never be booked.)
+        const findOpening = (poolId) => {
+            const first = getFirstAvailableDate(poolId);
+            return isDateBlocked(first.getFullYear(), first.getMonth(), first.getDate(), poolId) ? null : first;
+        };
+        // Whether this pool has any lesson days ahead, booked or not
+        const hasLessonDays = (poolId) => {
+            const today = new Date();
+            return [...Array(365)].some((_, i) => {
+                const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i + 1);
+                return !isDateBlocked(d.getFullYear(), d.getMonth(), d.getDate(), poolId);
+            });
+        };
+
         // Handle pool dropdown change: reset all selection state
         const handlePoolChange = (poolId) => {
             setSelectedPool(poolId);
@@ -292,7 +307,8 @@
             if (preselectedType && selectedPool && !hasAutoSelected) {
                 setFormData(prev => ({ ...prev, lessonType: preselectedType }));
                 if (autoBookWeekly) setBookingType('weekly');
-                const firstAvailable = getFirstAvailableDate(selectedPool);
+                const firstAvailable = findOpening(selectedPool);
+                if (!firstAvailable) return; // the notice about no open dates shows instead
                 setCurrentDate(new Date(firstAvailable.getFullYear(), firstAvailable.getMonth(), 1));
                 const selDate = { year: firstAvailable.getFullYear(), month: firstAvailable.getMonth(), day: firstAvailable.getDate() };
                 const availTime = getAvailableTimes(selDate)[0] || '';
@@ -420,25 +436,36 @@
                 return date.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
             };
 
-            let icsContent = `BEGIN:VCALENDAR
-VERSION:2.0
-PRODID:-//Swim for Life//Lessons//EN
-CALSCALE:GREGORIAN
-METHOD:PUBLISH
-`;
-            dates.forEach((d, i) => {
-                icsContent += `BEGIN:VEVENT
-UID:swimforlife-${Date.now()}-${i}@swimforlife.com
-DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z
-DTSTART:${formatICSDate(d.year, d.month, d.day, d.time)}
-DTEND:${formatICSEndDate(d.year, d.month, d.day, d.time)}
-SUMMARY:Swim Lesson - ${swimmerName}
-DESCRIPTION:Swim lesson for ${swimmerName}
-END:VEVENT
-`;
-            });
-            icsContent += 'END:VCALENDAR';
-            return icsContent;
+            // Commas, semicolons and backslashes mean something in this kind of file
+            const plain = (text) => text.replace(/[\\,;]/g, '\\$&').replace(/\s+/g, ' ');
+            const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Swim for Life//Lessons//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+            dates.forEach((d, i) => lines.push(
+                'BEGIN:VEVENT',
+                `UID:swimforlife-${Date.now()}-${i}@swimforlife.com`,
+                `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z`,
+                `DTSTART:${formatICSDate(d.year, d.month, d.day, d.time)}`,
+                `DTEND:${formatICSEndDate(d.year, d.month, d.day, d.time)}`,
+                `SUMMARY:${plain(`Swim Lesson - ${swimmerName}`)}`,
+                ...(d.place ? [`LOCATION:${plain(d.place)}`] : []),
+                `DESCRIPTION:${plain(`Swim lesson for ${swimmerName}. Bring a swimsuit, goggles and a towel.`)}`,
+                // A reminder the day before
+                'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${plain(`Swim lesson tomorrow for ${swimmerName}`)}`, 'TRIGGER:-P1D', 'END:VALARM',
+                'END:VEVENT'
+            ));
+            lines.push('END:VCALENDAR');
+            // Lines may be at most 75 bytes; a longer one continues on the next line after a space
+            const fold = (line) => {
+                const parts = [''];
+                let size = 0;
+                for (const letter of line) {
+                    const bytes = new TextEncoder().encode(letter).length;
+                    if (size + bytes > 74) { parts.push(''); size = 0; }
+                    parts[parts.length - 1] += letter;
+                    size += bytes;
+                }
+                return parts.join('\r\n ');
+            };
+            return lines.map(fold).join('\r\n') + '\r\n';
         };
 
         // Download ICS file
@@ -454,7 +481,9 @@ END:VEVENT
         };
 
         const showBookingSuccess = (dates, lessonInfo) => {
-            setBookedDatesForCalendar(dates.map(d => ({ ...d, swimmerName: lessonInfo.swimmer1Name + (lessonInfo.swimmer2Name ? ' & ' + lessonInfo.swimmer2Name : '') })));
+            const pool = (pools || []).find(p => p.id === lessonInfo.poolId);
+            const place = pool ? [pool.name, pool.address].filter(Boolean).join(', ') : '';
+            setBookedDatesForCalendar(dates.map(d => ({ ...d, place, swimmerName: lessonInfo.swimmer1Name + (lessonInfo.swimmer2Name ? ' & ' + lessonInfo.swimmer2Name : '') })));
             setShowSuccessModal(true);
         };
 
@@ -586,6 +615,23 @@ END:VEVENT
         const startDateStr = selectedDate ? new Date(selectedDate.year, selectedDate.month, selectedDate.day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
         const endDateStr = lastLessonDate ? lastLessonDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 
+        // Shown in place of a calendar with nothing to pick. Never while a form or a conflict is
+        // open, so nobody loses what they are in the middle of.
+        const noOpenings = selectedPool && !pending && !showBookingForm && !findOpening(selectedPool);
+        const noOpeningsNotice = () => {
+            const pool = pools.find(p => p.id === selectedPool), name = pool ? pool.name : 'this pool';
+            const others = pools.filter(p => p.id !== selectedPool && findOpening(p.id));
+            return (
+                <div className="calendar-notice" role="status">
+                    {hasLessonDays(selectedPool)
+                        ? <p><strong>Every lesson at {name} is booked right now.</strong> Times sometimes open up, so please check back.</p>
+                        : <p><strong>No lesson dates are open at {name} right now.</strong> Lessons run in the summer, and dates appear here once the schedule is set.</p>}
+                    <p>Questions? Call or text Coach Conor at <a href="tel:+19196951534">919-695-1534</a>, or send an <a href="mailto:coach.conor.mulligan@gmail.com">email</a>.</p>
+                    {others.map(p => <button type="button" key={p.id} className="btn btn-primary" onClick={() => handlePoolChange(p.id)}>See dates at {p.name}</button>)}
+                </div>
+            );
+        };
+
         return (
             <div className="calendar-container">
                 {hasFamily && <p className="lessons-link">Already booked? <a href="?lessons">See or change your lessons</a></p>}
@@ -614,6 +660,7 @@ END:VEVENT
 
                 {/* Calendar (only shown once a pool is selected, or if no pools configured yet) */}
                 {(selectedPool || !pools || pools.length === 0) && <>
+                {noOpenings ? noOpeningsNotice() : <>
                 <div className="calendar-header"><button onClick={() => setCurrentDate(new Date(year, month - 1, 1))} className="nav-btn" aria-label="Previous month"><ChevronLeft /></button><h3 aria-live="polite">{monthName} {year}</h3><button onClick={() => setCurrentDate(new Date(year, month + 1, 1))} className="nav-btn" aria-label="Next month"><ChevronRight /></button></div>
                 <div className="weekdays">{DAYS.map((d, i) => <div key={d} className={`weekday${getLessonTimesForDay(i).length === 0 ? ' blocked' : ''}`}>{d}</div>)}</div>
                 <div className="days-grid">
@@ -672,14 +719,15 @@ END:VEVENT
                                 )}
                                 {isConflictDay && !isPast && <div style={{fontSize: '0.65rem', color: '#dc2626', marginTop: '4px', fontWeight: 600}}>Conflict</div>}
                                 {isTodayDate && <div style={{fontSize: '0.65rem', color: '#92400e', marginTop: '4px'}}>Today</div>}
-                                {blocked && !isPast && !isTodayDate && !isConflictDay && <div style={{fontSize: '0.65rem', color: '#94a3b8', marginTop: '4px'}}>Unavailable</div>}
+                                {blocked && !isPast && !isTodayDate && !isConflictDay && <div className="unavailable-note">Unavailable</div>}
                                 {lastAvailableDateKey === dateKey && !isPast && !blocked && !isTodayDate && <div className="last-day-note">Last day of lessons this year</div>}
                             </button>
                         );
                     })}
                 </div>
 
-                <div className="legend"><div className="legend-item"><div className="legend-bar" style={{background: '#cbd5e1'}}></div><span>Booked</span></div><div className="legend-item"><div className="legend-bar" style={{background: '#93c5fd'}}></div><span>Available</span></div></div>
+                <div className="legend"><div className="legend-item"><div className="legend-bar" style={{background: '#cbd5e1'}}></div><span>Booked</span></div><div className="legend-item"><div className="legend-bar" style={{background: '#93c5fd'}}></div><span>Available</span></div><div className="legend-item phone-only"><span className="legend-day">15</span><span>Unavailable</span></div></div>
+                </>}
 
                 {showBookingForm && !reschedulingConflict && selectedDate && (() => {
                     const dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date(selectedDate.year, selectedDate.month, selectedDate.day).getDay()];
@@ -816,7 +864,7 @@ END:VEVENT
                         <div style={{background: '#f1f5f9', padding: '1rem', borderRadius: '10px', marginBottom: '1.5rem'}}>
                             <p style={{fontWeight: 600, marginBottom: '0.5rem', fontSize: '0.875rem'}}>Add to Calendar</p>
                             <button onClick={() => downloadICSFile(bookedDatesForCalendar, bookedDatesForCalendar[0].swimmerName)} style={{padding: '0.5rem 1.5rem', background: '#6366f1', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '0.875rem', fontFamily: 'inherit'}}>Download Calendar File (.ics)</button>
-                            <p style={{fontSize: '0.75rem', color: '#64748b', marginTop: '0.5rem'}}>Works with Apple Calendar, Google Calendar, Outlook, and more</p>
+                            <p style={{fontSize: '0.75rem', color: '#64748b', marginTop: '0.5rem'}}>Includes the pool's address and a reminder the day before. Works with Apple Calendar, Google Calendar, Outlook, and more. Google Calendar may use its own reminder settings instead.</p>
                         </div>
                         
                         <button onClick={() => { setShowSuccessModal(false); setBookedDatesForCalendar([]); }} className="btn btn-success" style={{width: '100%'}}>Done</button>

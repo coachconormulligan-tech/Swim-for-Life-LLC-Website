@@ -49,9 +49,22 @@ const parseLocalDate = (str) => {
     return new Date(y, m - 1, d);
 };
 
+// Birthdays come from date fields as 'YYYY-MM-DD', which has to be read as a local date (see
+// parseLocalDate). Any older birthday saved another way is read as it always was.
+const parseBirthday = (birthday) => /^\d{4}-\d{2}-\d{2}$/.test(birthday) ? parseLocalDate(birthday) : new Date(birthday);
+
+// For sorting times such as '9:00 AM' and '1:00 PM' by the clock. As plain text, 1:00 PM comes
+// before 10:00 AM.
+const minutesOf = (time) => {
+    const [clock, half] = (time || '').split(' ');
+    const [h, min] = clock.split(':').map(Number);
+    return (h % 12) * 60 + (half === 'PM' ? 720 : 0) + (min || 0) || 0;
+};
+const compareTimes = (a, b) => minutesOf(a) - minutesOf(b);
+
 // Calculate age from birthday - shared helper function
-const calculateAge = (birthday) => { if (!birthday) return ''; const today = new Date(); const birth = new Date(birthday); let age = today.getFullYear() - birth.getFullYear(); const monthDiff = today.getMonth() - birth.getMonth(); if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) age--; return age; };
-const formatBirthday = (birthday) => { if (!birthday) return ''; const d = new Date(birthday); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; };
+const calculateAge = (birthday) => { if (!birthday) return ''; const today = new Date(); const birth = parseBirthday(birthday); let age = today.getFullYear() - birth.getFullYear(); const monthDiff = today.getMonth() - birth.getMonth(); if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) age--; return age; };
+const formatBirthday = (birthday) => { if (!birthday) return ''; const d = parseBirthday(birthday); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; };
 
 // Names are saved whole ("Pat Smith") and split at the last space where needed.
 const splitName = (name) => {
@@ -117,7 +130,7 @@ const getUpcomingLessons = (bookedLessons, cancelledLessons, pools, include = ()
             });
         });
     });
-    return results.sort((a, b) => a.date - b.date || a.time.localeCompare(b.time));
+    return results.sort((a, b) => a.date - b.date || compareTimes(a.time, b.time));
 };
 
 // The same list restricted to lessons where ANY of the given swimmer names appears, so a

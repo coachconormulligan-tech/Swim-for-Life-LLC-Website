@@ -170,3 +170,74 @@ test('Closing the page while the email is going out does not send it twice', asy
     await oneEmailEach();
     check(!again.window.ChangeEmails.family.isWaiting(), 'The next visit would send the email again.');
 });
+
+// ---- A pool with nothing to book -----------------------------------------------------------
+// Changes Test Pool's dates, and adds Second Pool, which is open June 7 to July 17.
+const twoPools = (dates) => {
+    const open = { weekdayTimeSettings: {}, dateWindowStart: FIRST_DAY, dateWindowEnd: LAST_DAY, blockedDates: [], blockedWeekdays: [] };
+    world.database.put('swimLessons/pools', { data: [{ id: POOL, name: 'Test Pool', address: '1 Test Street' }, { id: 'pool-b', name: 'Second Pool', address: '2 Test Street' }] });
+    world.database.put('swimLessons/poolSettings', { data: { [POOL]: { ...open, ...dates }, 'pool-b': open } });
+};
+
+test('A pool whose dates are over says so, and points to a pool that is open', async () => {
+    twoPools({ dateWindowStart: '2026-05-26', dateWindowEnd: '2026-08-01' });
+    const page = await Page.open();
+    await page.click(/^1 Swimmer/); // a price card, which normally opens the booking form right away
+    await page.fill('#book-pool', POOL);
+    await until(() => page.text.includes('No lesson dates are open at Test Pool right now'), 'the notice');
+    check(!page.doc.querySelector('.days-grid') && !page.doc.querySelector('.booking-panel'), 'The calendar or the booking form is showing for a closed pool.');
+    await page.click('See dates at Second Pool');
+    await until(() => page.text.includes('June 2027') && page.doc.querySelector('.booking-panel'), 'the open pool to be ready to book');
+    check(!page.text.includes('No lesson dates are open'), 'The notice is still showing for the open pool.');
+});
+
+test('A pool with every time taken says it is fully booked', async () => {
+    twoPools({ dateWindowStart: '2027-06-08', dateWindowEnd: '2027-06-08' });
+    ['4:00 PM', '3:30 PM', '3:00 PM', '2:30 PM'].forEach(time => putSlot(6, 8, time));
+    const page = await Page.open();
+    await page.click('Book a private lesson');
+    await page.fill('#book-pool', POOL);
+    await until(() => page.text.includes('Every lesson at Test Pool is booked right now'), 'the notice');
+});
+
+test('Booking the very last time at a pool still shows that it worked', async () => {
+    twoPools({ dateWindowStart: '2027-06-08', dateWindowEnd: '2027-06-08' });
+    ['3:30 PM', '3:00 PM', '2:30 PM'].forEach(time => putSlot(6, 8, time));
+    const page = await Page.open();
+    await page.book('June', 8, 'Single');
+    await isBooked(page);
+    await oneEmailEach();
+    await isBooked(page);
+});
+
+// ---- The calendar file ---------------------------------------------------------------------
+test('The calendar file has each lesson, the pool address and a reminder', async () => {
+    const page = await Page.open();
+    await page.book('July', 3, 'Weekly');
+    await isBooked(page);
+    let file;
+    page.window.URL.createObjectURL = (blob) => { file = blob; return '#'; };
+    await page.click('Download Calendar File (.ics)');
+    const text = await file.text();
+    check(text.split('\r\n').every(line => line.length <= 75) && !/[^\r]\n/.test(text), 'The calendar file has lines that are too long or end the wrong way.');
+    const lines = text.replace(/\r\n /g, '').split('\r\n');
+    const values = (name) => lines.filter(l => l.startsWith(`${name}:`)).map(l => l.slice(name.length + 1));
+    same(values('DTSTART'), ['20270703T200000Z', '20270710T200000Z', '20270717T200000Z'], 'The calendar file has the wrong times.');
+    same(values('LOCATION'), Array(3).fill('Test Pool\\, 1 Test Street'), 'The calendar file has the wrong place.');
+    same(values('TRIGGER'), Array(3).fill('-P1D'), 'The calendar file should remind the family the day before.');
+});
+
+// ---- Birthdays and the order of lessons ----------------------------------------------------
+test('Birthdays keep their date, and ages change on the birthday', async () => {
+    const page = await Page.open();
+    same(page.window.eval('["2019-06-15", "2019-01-01"].map(formatBirthday)'), ['6/15/2019', '1/1/2019'], 'Birthdays are shown on the wrong day.');
+    same(page.window.eval('["2019-06-01", "2019-06-02"].map(calculateAge)'), [8, 7], 'On June 1, a child born June 1, 2019 is 8 and one born June 2 is still 7.');
+});
+
+test('Lessons on the same day are listed by the clock', async () => {
+    [['1:00 PM', 'One'], ['9:00 AM', 'Nine'], ['12:30 PM', 'Twelve'], ['10:00 AM', 'Ten']].forEach(([time, swimmer]) => putLesson({ month: 6, day: 10, time, swimmer, id: swimmer }));
+    world.admin = true;
+    const page = await Page.open('?admin');
+    const rows = await until(() => { const r = lessonRows(page); return r.length === 4 && r; }, 'the lessons on the dashboard');
+    same(rows.map(r => /Nine|Ten|Twelve|One/.exec(r)[0]), ['Nine', 'Ten', 'Twelve', 'One'], 'The lessons are in the wrong order.');
+});

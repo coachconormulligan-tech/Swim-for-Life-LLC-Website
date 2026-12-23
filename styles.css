@@ -350,9 +350,82 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 .time-btn.active { background: var(--navy); color: white; }
 
 /* The dashboard's buttons along the top */
-.admin-btn-group { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 0.5rem; }
+.admin-btn-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 0.5rem; }
 .admin-btn-group .btn { min-height: 44px; padding: 0.4rem 0.9rem; font-size: 0.875rem; }
-@media (max-width: 900px) { .admin-btn-group { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; } }
 
 /* Fingers need bigger buttons than a mouse does */
 @media (max-width: 640px) { .btn-small { min-height: 44px; } .btn-row .btn { flex: none; width: 100%; } }
+
+/* The dashboard's lists of lessons */
+.lessons-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1rem; }
+.hide-cancelled { padding: 0.75rem 1rem; background: white; border-radius: var(--radius); }
+.cell-pool { font-size: 0.8rem !important; }
+.cell-pool small { color: var(--muted); }
+.cell-action { white-space: nowrap; }
+.cell-action .btn + .btn { margin-left: 0.25rem; }
+.week-head, .week-body { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.week-head { border-bottom: 2px solid var(--line); }
+.week-day { min-height: 300px; padding: 0.5rem; overflow-wrap: anywhere; }
+.week-day:not(:last-child) { border-right: 1px solid var(--line); }
+.week-day.is-today { background: var(--blue-pale); }
+.week-day-name { display: none; }
+.week-day .btn { min-width: 0; min-height: 26px; padding: 0.1rem 0.5rem; font-size: 0.75rem; }
+.week-empty { margin-top: 2rem; color: var(--muted); font-size: 0.75rem; text-align: center; }
+.contact-buttons, .show-all { display: none; }
+.reset-section { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--line-strong); color: var(--muted); font-size: 0.875rem; }
+
+/* Lessons as cards: on a phone each row of the table is a card, and the lessons come before the
+   totals and exports. */
+@media (max-width: 700px) {
+    .admin-panel { padding: 0; }
+    .admin-header { margin-bottom: 1.25rem; }
+    .admin-btn-group { width: 100%; }
+    .admin-btn-group .btn { padding: 0.4rem 0.25rem; }
+    .admin-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; margin-bottom: 1rem; padding-bottom: 0.75rem; }
+    .admin-tab { min-height: 48px; padding: 0.35rem; border-radius: var(--radius); font-size: 0.85rem; line-height: 1.2; }
+    .lessons-tab { display: flex; flex-direction: column; }
+    .lessons-tools { display: contents; }
+    .hide-cancelled { order: 1; margin-bottom: 0.75rem; }
+    .lesson-list { order: 2; margin-bottom: 1.5rem; }
+    .lessons-tab .admin-stats { order: 3; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin-bottom: 1rem; }
+    .lessons-tab .stat-card { padding: 0.9rem 1rem; }
+    .lessons-tab .stat-card .stat-value { font-size: 1.75rem; }
+    .lessons-tab .btn-grid { order: 4; }
+
+    .admin-panel .lessons-table { background: none; box-shadow: none; border-radius: 0; overflow: visible; }
+    .lessons-table thead { display: none; }
+    .lessons-table tbody { display: grid; gap: 0.75rem; }
+    .lessons-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.15rem 0.75rem; padding: 1rem; background: white; border: 1px solid var(--line); border-radius: var(--radius-card);
+        grid-template-areas: "date type" "time price" "swimmer swimmer" "parent parent" "pool pool" "contact contact" "action paid"; }
+    .lessons-table tr td, .lessons-table tr:hover td { padding: 0; border: none; background: none; }
+    .lessons-table tr.cancelled { background: var(--red-light); }
+    .lessons-table tr.unsaved:not(.cancelled) { background: var(--amber-light); }
+    .cell-date { grid-area: date; align-self: center; }
+    .cell-type { grid-area: type; text-align: right !important; }
+    .cell-time { grid-area: time; font-size: 1.35rem !important; font-weight: 700; color: var(--navy) !important; }
+    .cell-price { grid-area: price; align-self: center; text-align: right !important; font-weight: 600; }
+    .cell-swimmer { grid-area: swimmer; font-size: 1.05rem !important; font-weight: 600; }
+    .cell-parent { grid-area: parent; }
+    .cell-pool { grid-area: pool; font-size: 0.875rem !important; }
+    .cell-contact { grid-area: contact; }
+    .cell-paid { grid-area: paid; }
+    .cell-action { grid-area: action; display: flex; gap: 0.5rem; }
+    .cell-action .btn + .btn { margin-left: 0; }
+    .contact-text { display: none; }
+    .contact-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.5rem; margin: 0.75rem 0 0.35rem; }
+    .lessons-table .no-lessons { grid-area: 1 / 1 / -1 / -1; padding: 1.5rem; text-align: center; }
+    .lessons-table tr.cancelled .cell-paid { display: none; }
+    .lesson-list.first-ten tr:nth-child(n+11) { display: none; }
+    .show-all { display: flex; width: 100%; margin-top: 0.75rem; }
+    .reset-section .btn { width: 100%; }
+    .lessons-table tr.cancelled .cell-contact, .lessons-table tr.cancelled .cell-action { text-decoration: none; }
+
+    /* Weekly View: one day under another */
+    .week-head { display: none; }
+    .week-body { grid-template-columns: minmax(0, 1fr); }
+    .week-day { min-height: 0; padding: 0.75rem 1rem; }
+    .week-day:not(:last-child) { border-right: none; border-bottom: 1px solid var(--line); }
+    .week-day-name { display: block; margin-bottom: 0.4rem; color: var(--navy); font-weight: 700; }
+    .week-day .btn { min-height: 44px; padding: 0.35rem 0.85rem; font-size: 0.875rem; }
+    .week-empty { margin: 0; text-align: left; font-size: 0.875rem; }
+}

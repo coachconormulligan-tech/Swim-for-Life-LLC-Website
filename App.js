@@ -47,6 +47,7 @@
         const [cancelTarget, setCancelTarget] = useState(null);
         const [lessonTypeUpdate, setLessonTypeUpdate] = useState(0);
         const [hideCancelled, setHideCancelled] = useState(true);
+        const [showAllLessons, setShowAllLessons] = useState(false); // see lessonList
         const [showResetModal, setShowResetModal] = useState(false);
         const [studentNotes, setStudentNotes] = useState({});
         const [selectedStudentKey, setSelectedStudentKey] = useState(null);
@@ -1703,6 +1704,59 @@ END:VEVENT
             );
         }
 
+        // The Upcoming and Past lists: a table on a computer, and one card per lesson on a phone
+        // (see "Lessons as cards" in styles.css), which shows the first ten until asked for more.
+        const lessonList = (lessons, emptyText, isPast) => {
+            const age = (birthday) => birthday ? ` (${calculateAge(birthday)})` : '';
+            const today = new Date(); today.setHours(0, 0, 0, 0);
+            const daysAway = (date) => Math.round((date - today) / 86400000);
+            const callNumber = (phone) => { const digits = phone.replace(/\D/g, ''); return digits.length === 10 ? `+1${digits}` : `+${digits}`; };
+            return (
+                <div className={`lesson-list ${showAllLessons ? '' : 'first-ten'}`}>
+                    <table className="lessons-table">
+                        <thead><tr><th>Date</th><th>Time</th><th>Pool</th><th>Type</th><th>Parent</th><th>Swimmer(s)</th><th>Contact</th><th>Price</th><th>Paid</th><th>Action</th></tr></thead>
+                        <tbody>
+                            {lessons.length === 0 ? <tr><td colSpan="10" className="no-lessons">{emptyText}</td></tr> : lessons.map((lesson, i) => {
+                                const { isCancelled, email, phone } = lesson, who = lesson.parentName || 'the parent';
+                                const near = { 0: 'Today', 1: 'Tomorrow' }[daysAway(lesson.date)];
+                                return (
+                                    <tr key={lesson.id || i} className={`${isCancelled ? 'cancelled' : ''} ${draft.has(lesson.id) ? 'unsaved' : ''}`}>
+                                        <td className="cell-date">{near && <strong>{near}, </strong>}{lesson.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</td>
+                                        <td className="cell-time">{lesson.time}</td>
+                                        <td className="cell-pool">
+                                            <div>{getPoolName(lesson.poolId)}</div>
+                                            {getPoolAddress(lesson.poolId) && <small>{getPoolAddress(lesson.poolId)}</small>}
+                                        </td>
+                                        <td className="cell-type">{changeNote(lesson)}{isCancelled ? <span className="lesson-type-badge cancelled">Cancelled</span> : <span className={`lesson-type-badge ${lesson.lessonType || 'private'}`}>{lesson.lessonType === 'group' ? 'Group' : 'Private'}</span>}</td>
+                                        <td className="cell-parent">{lesson.parentName || '-'}</td>
+                                        <td className="cell-swimmer">{lesson.swimmer1Name ? <>{lesson.swimmer1Name}{age(lesson.swimmer1Birthday)}{lesson.swimmer2Name && <><br/>{lesson.swimmer2Name}{age(lesson.swimmer2Birthday)}</>}</> : '-'}</td>
+                                        <td className="cell-contact">
+                                            <div className="contact-text">{email && <div>{email}</div>}{phone && <div>{phone}</div>}{!email && !phone && '-'}</div>
+                                            {(email || phone) && <div className="contact-buttons">
+                                                {phone && <a className="btn btn-secondary btn-small" href={`tel:${callNumber(phone)}`} aria-label={`Call ${who}`}>Call</a>}
+                                                {phone && <a className="btn btn-secondary btn-small" href={`sms:${callNumber(phone)}`} aria-label={`Text ${who}`}>Text</a>}
+                                                {email && <a className="btn btn-secondary btn-small" href={`mailto:${encodeURIComponent(email).replace('%40', '@')}`} aria-label={`Email ${who}`}>Email</a>}
+                                            </div>}
+                                        </td>
+                                        <td className="cell-price">${lesson.price || 0}</td>
+                                        <td className="cell-paid">{isCancelled ? '—' : lesson.isPaid
+                                            ? <button className="btn btn-small btn-paid" title="Paid — click to mark unpaid" onClick={() => togglePaid(lesson.dateKey, lesson)}>✓ Paid</button>
+                                            : <button className="btn btn-small btn-due" title="Not paid — click to mark paid" onClick={() => togglePaid(lesson.dateKey, lesson)}>Mark Paid</button>}</td>
+                                        <td className="cell-action">
+                                            {isCancelled ? !draft.has(lesson.id) && <button className="btn btn-secondary btn-small" onClick={() => restoreLesson(lesson)}>Restore</button>
+                                                : <button className="btn btn-secondary btn-small" onClick={() => startEditingLesson(lesson)}>Edit</button>}
+                                            {!isCancelled && !isPast && <button className="btn btn-danger-outline btn-small" onClick={() => cancelSingleLesson(lesson.dateKey, lesson)}>Cancel</button>}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                    {lessons.length > 10 && !showAllLessons && <button type="button" className="btn btn-secondary show-all" onClick={() => setShowAllLessons(true)}>Show all {lessons.length} lessons</button>}
+                </div>
+            );
+        };
+
         if (showAdmin) {
             const allLessons = getAllLessons();
             const displayedLessons = hideCancelled ? allLessons.filter(l => !l.isCancelled || draft.has(l.id)) : allLessons;
@@ -1716,7 +1770,6 @@ END:VEVENT
                         <div className="admin-header">
                             <h2>Admin Dashboard</h2>
                             <div className="admin-btn-group">
-                                <button className="btn btn-danger-outline" onClick={() => setShowResetModal(true)}>Reset All Data</button>
                                 <button className="btn btn-secondary" onClick={downloadBackup}>Download Backup</button>
                                 <button className="btn btn-secondary" onClick={exitAdmin}>Exit Admin</button>
                                 <button className="btn btn-secondary" onClick={handleAdminSignOut}>Sign Out</button>
@@ -1747,7 +1800,7 @@ END:VEVENT
                             <button className={`admin-tab ${adminTab === 'scheduling' ? 'active' : ''}`} onClick={() => setAdminTab('scheduling')}>Availability</button>
                         </div>
                         {adminTab === 'lessons' && (
-                            <>
+                            <div className="lessons-tab">
                                 <div className="admin-stats">
                                     <div className="stat-card"><h4>Upcoming Lessons</h4><div className="stat-value">{allLessons.filter(l => !l.isCancelled).length}</div></div>
                                     <div className="stat-card"><h4>Private Lessons</h4><div className="stat-value">{allLessons.filter(l => !l.isCancelled && l.lessonType === 'private').length}</div></div>
@@ -1758,8 +1811,8 @@ END:VEVENT
                                     })()}</div></div>
                                     <div className="stat-card"><h4>Still to Earn</h4><div className="stat-value">${getTotalRevenue()}</div></div>
                                 </div>
-                                <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem'}}>
-                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1rem', background: 'white', borderRadius: 'var(--radius)'}}>
+                                <div className="lessons-tools">
+                                    <div className="hide-cancelled">
                                         <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.875rem', color: 'var(--text)'}}>
                                             <input type="checkbox" checked={hideCancelled} onChange={(e) => setHideCancelled(e.target.checked)} style={{width: '18px', height: '18px', cursor: 'pointer'}} />
                                             Hide cancelled lessons
@@ -1772,92 +1825,27 @@ END:VEVENT
                                         <button className="btn btn-secondary" onClick={printSchedule}>Print Schedule</button>
                                     </div>
                                 </div>
-                                <table className="lessons-table">
-                                    <thead><tr><th>Date</th><th>Time</th><th>Pool</th><th>Type</th><th>Parent</th><th>Swimmer(s)</th><th>Contact</th><th>Price</th><th>Paid</th><th>Action</th></tr></thead>
-                                    <tbody>
-                                        {displayedLessons.length === 0 ? <tr><td colSpan="10" className="no-lessons">No upcoming lessons booked yet.</td></tr> : displayedLessons.map((lesson, i) => (
-                                            <tr key={i} className={`${lesson.isCancelled ? 'cancelled' : ''} ${draft.has(lesson.id) ? 'unsaved' : ''}`}>
-                                                <td>{lesson.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</td>
-                                                <td>{lesson.time}</td>
-                                                <td style={{fontSize: '0.8rem'}}>
-                                                    <div style={{fontWeight: 500}}>{getPoolName(lesson.poolId)}</div>
-                                                    {lesson.poolId && getPoolAddress(lesson.poolId) && <div style={{color: 'var(--muted)', fontSize: '0.75rem'}}>{getPoolAddress(lesson.poolId)}</div>}
-                                                </td>
-                                                <td>{changeNote(lesson)}{lesson.isCancelled ? <span className="lesson-type-badge cancelled">Cancelled</span> : <span className={`lesson-type-badge ${lesson.lessonType || 'private'}`}>{lesson.lessonType === 'group' ? 'Group' : 'Private'}</span>}</td>
-                                                <td>{lesson.parentName || '-'}</td>
-                                                <td>{lesson.swimmer1Name ? <>{lesson.swimmer1Name}{lesson.swimmer1Birthday ? ` (${calculateAge(lesson.swimmer1Birthday)})` : ''}{lesson.swimmer2Name && <><br/>{lesson.swimmer2Name}{lesson.swimmer2Birthday ? ` (${calculateAge(lesson.swimmer2Birthday)})` : ''}</>}</> : '-'}</td>
-                                                <td>{lesson.email || lesson.phone ? <>{lesson.email && <div>{lesson.email}</div>}{lesson.phone && <div>{lesson.phone}</div>}</> : '-'}</td>
-                                                <td>${lesson.price || 0}</td>
-                                                <td>{lesson.isCancelled ? <span style={{color: 'var(--faint)'}}>—</span> : (
-                                                    lesson.isPaid ? (
-                                                        <button className="btn btn-small btn-paid" title="Paid — click to mark unpaid" onClick={() => togglePaid(lesson.dateKey, lesson)}>✓ Paid</button>
-                                                    ) : (
-                                                        <button className="btn btn-small btn-due" title="Not paid — click to mark paid" onClick={() => togglePaid(lesson.dateKey, lesson)}>Mark Paid</button>
-                                                    )
-                                                )}</td>
-                                                <td>{!lesson.isCancelled ? (
-                                                    <div style={{display: 'flex', gap: '0.25rem'}}>
-                                                        <button className="btn btn-secondary btn-small" onClick={() => startEditingLesson(lesson)}>Edit</button>
-                                                        <button className="btn btn-danger-outline btn-small" onClick={() => cancelSingleLesson(lesson.dateKey, lesson)}>Cancel</button>
-                                                    </div>
-                                                ) : !draft.has(lesson.id) && (
-                                                    <button className="btn btn-secondary btn-small" onClick={() => restoreLesson(lesson)}>Restore</button>
-                                                )}</td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </>
+                                {lessonList(displayedLessons, 'No upcoming lessons booked yet.')}
+                            </div>
                         )}
 
                         {adminTab === 'past' && (
-                            <>
+                            <div className="lessons-tab">
                                 <div className="admin-stats">
                                     <div className="stat-card"><h4>Past Lessons</h4><div className="stat-value">{pastLessons.filter(l => !l.isCancelled).length}</div></div>
                                     <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--green-light) 0%, var(--green-light) 100%)', border: '1px solid var(--green-line)'}}><h4 style={{color: 'var(--green)'}}>Collected</h4><div className="stat-value" style={{color: 'var(--green)'}}>${pastLessons.filter(l => !l.isCancelled && l.isPaid).reduce((sum, l) => sum + (l.price || 0), 0)}</div></div>
                                     <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--amber-light) 0%, var(--amber-light) 100%)', border: '1px solid var(--amber-mid)'}}><h4 style={{color: 'var(--amber)'}}>Still Owed</h4><div className="stat-value" style={{color: 'var(--amber)'}}>${pastOwed}</div></div>
                                 </div>
-                                <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem'}}>
-                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1rem', background: 'white', borderRadius: 'var(--radius)'}}>
+                                <div className="lessons-tools">
+                                    <div className="hide-cancelled">
                                         <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.875rem', color: 'var(--text)'}}>
                                             <input type="checkbox" checked={hideCancelled} onChange={(e) => setHideCancelled(e.target.checked)} style={{width: '18px', height: '18px', cursor: 'pointer'}} />
                                             Hide cancelled lessons
                                         </label>
                                     </div>
                                 </div>
-                                <table className="lessons-table">
-                                    <thead><tr><th>Date</th><th>Time</th><th>Pool</th><th>Type</th><th>Parent</th><th>Swimmer(s)</th><th>Contact</th><th>Price</th><th>Paid</th><th>Action</th></tr></thead>
-                                    <tbody>
-                                        {displayedPast.length === 0 ? <tr><td colSpan="10" className="no-lessons">No past lessons yet.</td></tr> : displayedPast.map((lesson, i) => (
-                                            <tr key={i} className={`${lesson.isCancelled ? 'cancelled' : ''} ${draft.has(lesson.id) ? 'unsaved' : ''}`}>
-                                                <td>{lesson.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</td>
-                                                <td>{lesson.time}</td>
-                                                <td style={{fontSize: '0.8rem'}}>
-                                                    <div style={{fontWeight: 500}}>{getPoolName(lesson.poolId)}</div>
-                                                    {lesson.poolId && getPoolAddress(lesson.poolId) && <div style={{color: 'var(--muted)', fontSize: '0.75rem'}}>{getPoolAddress(lesson.poolId)}</div>}
-                                                </td>
-                                                <td>{changeNote(lesson)}{lesson.isCancelled ? <span className="lesson-type-badge cancelled">Cancelled</span> : <span className={`lesson-type-badge ${lesson.lessonType || 'private'}`}>{lesson.lessonType === 'group' ? 'Group' : 'Private'}</span>}</td>
-                                                <td>{lesson.parentName || '-'}</td>
-                                                <td>{lesson.swimmer1Name ? <>{lesson.swimmer1Name}{lesson.swimmer1Birthday ? ` (${calculateAge(lesson.swimmer1Birthday)})` : ''}{lesson.swimmer2Name && <><br/>{lesson.swimmer2Name}{lesson.swimmer2Birthday ? ` (${calculateAge(lesson.swimmer2Birthday)})` : ''}</>}</> : '-'}</td>
-                                                <td>{lesson.email || lesson.phone ? <>{lesson.email && <div>{lesson.email}</div>}{lesson.phone && <div>{lesson.phone}</div>}</> : '-'}</td>
-                                                <td>${lesson.price || 0}</td>
-                                                <td>{lesson.isCancelled ? <span style={{color: 'var(--faint)'}}>—</span> : (
-                                                    lesson.isPaid ? (
-                                                        <button className="btn btn-small btn-paid" title="Paid — click to mark unpaid" onClick={() => togglePaid(lesson.dateKey, lesson)}>✓ Paid</button>
-                                                    ) : (
-                                                        <button className="btn btn-small btn-due" title="Not paid — click to mark paid" onClick={() => togglePaid(lesson.dateKey, lesson)}>Mark Paid</button>
-                                                    )
-                                                )}</td>
-                                                <td>{lesson.isCancelled ? (
-                                                    <button className="btn btn-secondary btn-small" onClick={() => restoreLesson(lesson)}>Restore</button>
-                                                ) : (
-                                                    <button className="btn btn-secondary btn-small" onClick={() => startEditingLesson(lesson)}>Edit</button>
-                                                )}</td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </>
+                                {lessonList(displayedPast, 'No past lessons yet.', true)}
+                            </div>
                         )}
 
                         {adminTab === 'weekly' && (
@@ -1881,7 +1869,7 @@ END:VEVENT
                                 </div>
 
                                 <div style={{background: 'white', borderRadius: 'var(--radius-card)', overflow: 'hidden', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
-                                    <div style={{display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', borderBottom: '2px solid var(--line)'}}>
+                                    <div className="week-head">
                                         {getWeekDays(adminWeekStart).map((day, i) => {
                                             const isToday = day.toDateString() === new Date().toDateString();
                                             return (
@@ -1892,7 +1880,7 @@ END:VEVENT
                                             );
                                         })}
                                     </div>
-                                    <div style={{display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', minHeight: '300px'}}>
+                                    <div className="week-body">
                                         {getWeekDays(adminWeekStart).map((day, i) => {
                                             const dateKey = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`;
                                             const dayLessons = getWeekLessons(adminWeekStart).filter(l => l.dateKey === dateKey);
@@ -1901,9 +1889,10 @@ END:VEVENT
                                             const dayMidnight = new Date(day); dayMidnight.setHours(0, 0, 0, 0);
                                             const isPast = dayMidnight < todayMidnight;
                                             return (
-                                                <div key={i} style={{padding: '0.5rem', borderRight: i < 6 ? '1px solid var(--line)' : 'none', background: isToday ? 'var(--blue-pale)' : 'transparent', minHeight: '200px'}}>
+                                                <div key={i} className={`week-day ${isToday ? 'is-today' : ''}`}>
+                                                    <div className="week-day-name">{isToday && 'Today, '}{day.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</div>
                                                     {dayLessons.length === 0 ? (
-                                                        <div style={{color: 'var(--faint)', fontSize: '0.75rem', textAlign: 'center', marginTop: '2rem'}}>No lessons</div>
+                                                        <div className="week-empty">No lessons</div>
                                                     ) : (
                                                         dayLessons.sort((a, b) => compareTimes(a.time, b.time)).map((lesson, j) => (
                                                             <div key={j} style={{
@@ -1920,12 +1909,7 @@ END:VEVENT
                                                                 <div style={{color: 'var(--muted)', fontSize: '0.675rem', marginTop: '0.25rem'}}>{lesson.lessonType === 'group' ? 'Group' : 'Private'} • ${lesson.price}</div>
                                                                 {lesson.poolId && <div style={{color: isPast ? 'var(--faint)' : 'var(--blue)', fontSize: '0.65rem', marginTop: '0.25rem', fontWeight: 500}}>{getPoolName(lesson.poolId)}</div>}
                                                                 <div style={{marginTop: '0.25rem'}}>
-                                                                    <button onClick={() => togglePaid(lesson.dateKey, lesson)} title={lesson.isPaid ? 'Paid — click to mark unpaid' : 'Not paid — click to mark paid'} style={{
-                                                                        cursor: 'pointer', fontSize: '0.65rem', fontWeight: 700, borderRadius: '4px', padding: '0.1rem 0.35rem', fontFamily: 'inherit',
-                                                                        background: lesson.isPaid ? 'var(--green)' : '#fff',
-                                                                        color: lesson.isPaid ? '#fff' : 'var(--amber)',
-                                                                        border: `1px solid ${lesson.isPaid ? 'var(--green)' : 'var(--amber-mid)'}`
-                                                                    }}>{lesson.isPaid ? '✓ Paid' : 'Unpaid'}</button>
+                                                                    <button onClick={() => togglePaid(lesson.dateKey, lesson)} title={lesson.isPaid ? 'Paid — click to mark unpaid' : 'Not paid — click to mark paid'} className={`btn btn-small ${lesson.isPaid ? 'btn-paid' : 'btn-due'}`}>{lesson.isPaid ? '✓ Paid' : 'Unpaid'}</button>
                                                                 </div>
                                                                 {isPast && <div style={{color: 'var(--muted)', fontSize: '0.65rem', marginTop: '0.25rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em'}}>✓ Completed</div>}
                                                             </div>
@@ -2656,6 +2640,10 @@ END:VEVENT
                         })()}
 
                         {adminTab === 'scheduling' && <AdminSchedulingPanel {...{blockedDates, setBlockedDates, blockedWeekdays, dateWindowStart, dateWindowEnd, handleStartDateChange, handleEndDateChange, setDateWindowStart, setDateWindowEnd, toggleBlockedDate, toggleBlockedWeekday, isDateBlocked, bookedLessons, cancelledLessons, firstAvailableDate: firstAvailable, saveSettings, weekdayTimeSettings, setWeekdayTimeSettings, dateTimeSettings, setDateTimeSettings, pools, setPools, poolSettings, setPoolSettings, savePools, savePoolSettings}} />}
+                        <div className="reset-section">
+                            <span>Start over with an empty schedule and settings.</span>
+                            <button className="btn btn-danger-outline" onClick={() => setShowResetModal(true)}>Reset All Data</button>
+                        </div>
                     </div>
                     {(hasChanges || finishing || ChangeEmails.coach.isWaiting()) && (
                         <div className="admin-changes">

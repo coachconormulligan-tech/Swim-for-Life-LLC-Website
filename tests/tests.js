@@ -350,6 +350,48 @@ test('If the time was taken before the page reloaded, another is offered', async
     same(active.innerText, '3:30 PM', 'The wrong time is picked.');
 });
 
+// ---- The dashboard on a phone --------------------------------------------------------------
+test('On a phone, lessons come first and show everything without scrolling sideways', async () => {
+    for (let day = 7; day <= 18; day++) putLesson({ month: 6, day, time: '4:00 PM', id: `lesson-${day}` });
+    putLesson({ month: 6, day: 1, time: '4:00 PM', swimmer: 'Max Jones', id: 'today' });
+    world.admin = true;
+    const page = await Page.open('?admin');
+    page.frame.style.width = '375px';
+    const rows = await until(() => { const r = [...page.doc.querySelectorAll('.lessons-table tbody tr')]; return r.length === 13 && r; }, 'the lessons on the dashboard');
+    const box = (el) => el.getBoundingClientRect(), shown = () => rows.filter(r => box(r).height > 0).length;
+    check(rows[0].innerText.includes('Today') && rows[0].innerText.includes('Max Jones'), "Today's lesson should be first.");
+    check(box(rows[0]).top < box(page.doc.querySelector('.admin-stats')).top, 'The lessons should come before the totals.');
+    const parts = [...rows[0].querySelectorAll('td, a, button')].filter(el => box(el).width > 0);
+    check(parts.every(el => box(el).left >= 0 && box(el).right <= 375), 'Part of the card is off the side of the screen.');
+    same([...rows[0].querySelectorAll('a')].map(a => a.getAttribute('href')), ['tel:+19195550100', 'sms:+19195550100', 'mailto:jones@example.com'], 'The contact buttons are wrong.');
+    same(shown(), 10, 'Ten lessons should show at first.');
+    await page.click('Show all 13 lessons');
+    same(shown(), 13, 'Every lesson should show after asking for them.');
+    rows[0].querySelector('.btn-due').click();
+    await until(() => rows[0].innerText.includes('✓ Paid'), 'the lesson to be marked paid');
+});
+
+test('On a phone, Weekly View lists each lesson under its own day', async () => {
+    putLesson({ month: 6, day: 5, time: '4:00 PM' });
+    world.admin = true;
+    const page = await Page.open('?admin');
+    page.frame.style.width = '375px';
+    await page.click('Weekly View');
+    const days = await until(() => { const d = [...page.doc.querySelectorAll('.week-day')]; return d.some(x => x.innerText.includes('Zoe')) && d; }, 'the lesson in the week');
+    same(days.filter(d => d.innerText.includes('Zoe')).map(d => d.innerText.split('\n')[0]), ['Saturday, Jun 5'], 'The lesson is under the wrong day.');
+    check(days.every(d => d.getBoundingClientRect().right <= 375), 'Part of the week is off the side of the screen.');
+});
+
+test('Reset All Data is the last thing on the dashboard', async () => {
+    world.admin = true;
+    const page = await Page.open('?admin');
+    await until(() => page.button('Reset All Data'), 'the reset button');
+    for (const tab of ['Past Lessons', 'Weekly View', 'Revenue', 'Students', 'Availability', 'Upcoming Lessons']) {
+        await page.click(tab);
+        same([...page.doc.querySelectorAll('.admin-panel button')].pop().innerText, 'Reset All Data', `${tab}: the last button`);
+    }
+});
+
 // ---- Offered times -------------------------------------------------------------------------
 // rules.py checks firestore.rules against the same list, so the two can't come to disagree.
 test('The calendar offers exactly the times that the database rules accept', async () => {

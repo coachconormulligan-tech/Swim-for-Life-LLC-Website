@@ -1212,6 +1212,9 @@
 
         const printSchedule = () => {
             const lessons = getAllLessons().filter(l => !l.isCancelled);
+            // Families type these themselves, and this page is written as HTML with the dashboard's
+            // access, so their text has to be printed as text and never run as code.
+            const plain = (text) => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
             const printContent = `
                 <html><head><title>Swim for Life Schedule</title>
                 <style>
@@ -1231,15 +1234,15 @@
                     <tbody>
                         ${lessons.map(l => `<tr>
                             <td>${l.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</td>
-                            <td>${l.time}</td>
+                            <td>${plain(l.time)}</td>
                             <td>${l.lessonType === 'group' ? 'Group' : 'Private'}</td>
-                            <td>${l.swimmer1Name || '-'}${l.swimmer2Name ? ', ' + l.swimmer2Name : ''}</td>
-                            <td>${l.parentName || '-'}</td>
-                            <td>${l.phone || l.email || '-'}</td>
+                            <td>${plain(l.swimmer1Name || '-')}${l.swimmer2Name ? ', ' + plain(l.swimmer2Name) : ''}</td>
+                            <td>${plain(l.parentName || '-')}</td>
+                            <td>${plain(l.phone || l.email || '-')}</td>
                         </tr>`).join('')}
                     </tbody>
                 </table>
-                <div class="total">Total Lessons: ${lessons.length} | Total Revenue: $${getTotalRevenue()}</div>
+                <div class="total">Total Lessons: ${lessons.length} | Total Revenue: $${plain(getTotalRevenue())}</div>
                 </body></html>
             `;
             const printWindow = window.open('', '_blank');

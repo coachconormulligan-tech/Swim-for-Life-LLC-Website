@@ -272,3 +272,20 @@ test('Leaving the note blank books as usual and adds nothing', async () => {
     const { coach } = await oneEmailEach();
     check(!JSON.stringify(coach).includes('Note from'), 'The email has an empty note.');
 });
+
+// ---- Printing ------------------------------------------------------------------------------
+test('Whatever a family types is printed as text, never run as code', async () => {
+    const code = (n) => `<img src="x" onerror="alert(${n})">`;
+    putLesson({ month: 6, day: 10, time: '4:00 PM', swimmer: code(1), lessonType: 'group', swimmer2Name: code(2), parentName: code(3), phone: code(4) });
+    putLesson({ month: 6, day: 11, time: '4:00 PM', swimmer: "Zoe O'Neil & Co", id: 'plain' });
+    world.admin = true;
+    const page = await Page.open('?admin');
+    await until(() => lessonRows(page).length === 2, 'the lessons on the dashboard');
+    let html = '';
+    page.window.open = () => ({ document: { write: (text) => { html += text; }, close() {} }, print() {} });
+    await page.click('Print Schedule');
+    const printed = new DOMParser().parseFromString(html, 'text/html'), text = printed.body.textContent;
+    check(!printed.querySelector('img'), 'Something a family typed was added to the printed page as code.');
+    [1, 2, 3, 4].forEach(n => check(text.includes(code(n)), `The text a family typed (${n}) is missing from the printed page.`));
+    check(text.includes("Zoe O'Neil & Co"), 'An ordinary name with an apostrophe is printed wrongly.');
+});

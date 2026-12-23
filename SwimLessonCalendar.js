@@ -540,7 +540,7 @@
                 `DTEND:${formatICSEndDate(d.year, d.month, d.day, d.time)}`,
                 `SUMMARY:${plain(`Swim Lesson - ${swimmerName}`)}`,
                 ...(d.place ? [`LOCATION:${plain(d.place)}`] : []),
-                `DESCRIPTION:${plain(`Swim lesson for ${swimmerName}. Bring a swimsuit, goggles and a towel.`)}`,
+                `DESCRIPTION:${plain(`Swim lesson for ${swimmerName}. Bring a swimsuit, goggles, and a towel.`)}`,
                 // A reminder the day before
                 'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${plain(`Swim lesson tomorrow for ${swimmerName}`)}`, 'TRIGGER:-P1D', 'END:VALARM',
                 'END:VEVENT'
@@ -826,7 +826,7 @@
                     })}
                 </div>
 
-                <div className="legend"><div className="legend-item"><div className="legend-bar" style={{background: 'var(--line-strong)'}}></div><span>Booked</span></div><div className="legend-item"><div className="legend-bar" style={{background: 'var(--blue-mid)'}}></div><span>Available</span></div><div className="legend-item phone-only"><span className="legend-day">15</span><span>Unavailable</span></div></div>
+                <div className="legend"><div className="legend-item"><div className="legend-bar" style={{background: 'var(--line-strong)'}}></div><span>Booked</span></div><div className="legend-item"><div className="legend-bar" style={{background: 'var(--blue-mid)'}}></div><span>Available</span></div></div>
                 </>}
 
                 {showBookingForm && !reschedulingConflict && selectedDate && (() => {

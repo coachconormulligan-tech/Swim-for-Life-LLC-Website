@@ -121,7 +121,7 @@ var LessonEmails = (function () {
     };
     const contactRows = (info) => rows('Family', swimmerRow(info), row('Parent', info.lesson.parentName), row('Phone', info.lesson.phone), row('Email', info.lesson.email), row('Other adult', secondAdultText(info.lesson)));
 
-    const BRING = box('What to bring', 'Swimsuit, goggles and a towel.\nPayment is by cash, check or Zelle.', 'good');
+    const BRING = box('What to bring', 'Swimsuit, goggles, and a towel.\nPayment is by cash, check, or Zelle.', 'good');
     const CHANGES = box('Need to change a lesson?', 'You can reschedule or cancel online up to 24 hours before it starts. After that, please call or text 919-695-1534.', 'note');
     const SEE_YOU = 'If you have any questions, just reply to this email or call or text.\nSee you at the pool!';
 
@@ -248,7 +248,7 @@ var LessonEmails = (function () {
     const compose = (reader, kind, info) => {
         const familyPage = SwimBookings.familyPath(info.familyId);
         const { look, sections, button, closing, ...text } = write[reader][kind]({ ...info, who: names((info.changes || (kind === 'missed' && info.missed) || [info]).map(c => c.lesson), reader), parent: info.lesson.parentName || 'A parent', familyPage });
-        const [buttonText, page] = button || (reader === 'parent' ? ['See, reschedule or cancel lessons', familyPage] : ['Open the dashboard', '?admin']);
+        const [buttonText, page] = button || (reader === 'parent' ? ['See, reschedule, or cancel lessons', familyPage] : ['Open the dashboard', '?admin']);
         const greeting = reader === 'parent' ? `Hi ${splitName(info.lesson.parentName).first || 'there'},` : '';
         return {
             ...text, ...LOOKS[look],

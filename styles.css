@@ -238,10 +238,8 @@ textarea.form-input { display: block; resize: vertical; min-height: 5.5rem; }
 .calendar-notice p + p { margin-top: 0.75rem; }
 .calendar-notice .btn { margin-top: 1.25rem; }
 .unavailable-note { font-size: 0.65rem; color: var(--faint); margin-top: 4px; }
-.legend-day { color: var(--faint); text-decoration: line-through; font-weight: 600; }
-.phone-only { display: none; }
-/* A phone's day boxes are too narrow for the word, so the legend explains the crossed-out days */
-@media (max-width: 640px) { .unavailable-note { display: none; } .phone-only { display: flex; } }
+/* A phone's day boxes are too narrow for the word. The crossed-out number says it. */
+@media (max-width: 640px) { .unavailable-note { display: none; } }
 .admin-notice { background: var(--amber-light); border: 1px solid var(--amber-line); color: var(--amber); border-radius: var(--radius-card); padding: 1rem 1.25rem; margin-bottom: 1.5rem; line-height: 1.5; }
 .admin-notice .btn { margin-top: 0.75rem; }
 .booking-error { background: var(--red-light); border: 1px solid var(--red-line); color: var(--red); border-radius: var(--radius); padding: 1rem; margin-bottom: 1.5rem; line-height: 1.5; }

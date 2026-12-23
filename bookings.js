@@ -1,6 +1,7 @@
 // Everything that reads or writes bookings in Firestore. No UI in here.
 //
-//   swimSlots/{dateKey_time}                    public. Says a date+time is taken, nothing more.
+//   swimSlots/{dateKey_time}                    public. Says a date+time is taken, and for which pool so
+//                                               the rules can check that the pool offers it.
 //   swimSlotOwners/{dateKey_time}               private. Which booking holds that slot, so the rules
 //                                               can let a family free its own slots and no others.
 //   swimFamilies/{familyId}/swimBookings/{id}   private. One document per lesson.
@@ -36,13 +37,13 @@ var SwimBookings = (function () {
     const slotRef = (db, id) => db.collection(SLOTS).doc(id);
     const bookingRef = (db, familyId, id) => db.collection(FAMILIES).doc(familyId).collection(BOOKINGS).doc(id);
     // Take or free a slot, keeping its owner record in step. `w` is a transaction or batch.
-    const takeSlot = (db, w, dateKey, time, familyId, bookingId) => {
-        w.set(slotRef(db, slotId(dateKey, time)), slotData(dateKey, time));
+    const takeSlot = (db, w, dateKey, time, poolId, familyId, bookingId) => {
+        w.set(slotRef(db, slotId(dateKey, time)), slotData(dateKey, time, poolId));
         setOwner(db, w, slotId(dateKey, time), familyId, bookingId);
     };
     const freeSlot = (db, w, id) => { w.delete(slotRef(db, id)); w.delete(db.collection(OWNERS).doc(id)); };
     const setOwner = (db, w, id, familyId, bookingId) => w.set(db.collection(OWNERS).doc(id), { familyId, bookingId });
-    const slotData = (dateKey, time) => ({ dateKey, time, day: isoDay(dateKey), createdAt: now() });
+    const slotData = (dateKey, time, poolId) => ({ dateKey, time, day: isoDay(dateKey), poolId: poolId || '', createdAt: now() });
 
     const storedLesson = (lesson, dateKey, cancelled) => {
         const data = { ...lesson, dateKey, cancelled };
@@ -143,7 +144,7 @@ var SwimBookings = (function () {
                 const taken = takenAmong(await Promise.all(slots.map(s => tx.get(s))));
                 if (taken.length) throw new SlotTakenError(taken);
                 entries.forEach((e, i) => {
-                    takeSlot(db, tx, e.dateKey, e.lesson.time, familyId, ids[i]);
+                    takeSlot(db, tx, e.dateKey, e.lesson.time, e.lesson.poolId, familyId, ids[i]);
                     tx.set(bookingRef(db, familyId, ids[i]), { ...storedLesson(e.lesson, e.dateKey, false), createdAt: now() });
                 });
             });
@@ -187,7 +188,7 @@ var SwimBookings = (function () {
                 if (target && target.exists) throw new SlotTakenError([target.data()]);
                 freeSlot(db, tx, oldSlot);
                 if (to) {
-                    takeSlot(db, tx, to.dateKey, to.time, lesson.familyId, lesson.id);
+                    takeSlot(db, tx, to.dateKey, to.time, c.poolId, lesson.familyId, lesson.id);
                     tx.update(ref, { dateKey: to.dateKey, time: to.time, movedFrom: oldSlot, changedAt: now() });
                 } else {
                     tx.update(ref, { cancelled: true, cancelledBy: 'family', changedAt: now() });
@@ -308,7 +309,7 @@ var SwimBookings = (function () {
         const writes = Object.entries(settings).map(([name, data]) => w => w.set(db.collection('swimLessons').doc(name), data));
         going.forEach(l => {
             if (l.from && !newSlots.has(l.from)) writes.push(w => freeSlot(db, w, l.from));
-            if (l.to && l.to !== l.from) writes.push(w => isTaken.has(l.to) ? setOwner(db, w, l.to, l.familyId, l.id) : takeSlot(db, w, l.after.dateKey, l.after.time, l.familyId, l.id));
+            if (l.to && l.to !== l.from) writes.push(w => isTaken.has(l.to) ? setOwner(db, w, l.to, l.familyId, l.id) : takeSlot(db, w, l.after.dateKey, l.after.time, l.after.poolId, l.familyId, l.id));
             writes.push(w => l.after ? w.set(bookingRef(db, l.familyId, l.id), l.after) : w.delete(bookingRef(db, l.familyId, l.id)));
             saved.push(l.id);
         });
@@ -327,6 +328,27 @@ var SwimBookings = (function () {
     const deleteAll = async (db) => {
         const [slots, owners, lessons, links] = await Promise.all([db.collection(SLOTS).get(), db.collection(OWNERS).get(), db.collectionGroup(BOOKINGS).get(), db.collection(FAMILIES).get()]);
         await commitInBatches(db, [...slots.docs, ...owners.docs, ...lessons.docs, ...links.docs].map(d => w => w.delete(d.ref)));
+    };
+
+    // Times marked as taken that have no lesson, which the rules can't rule out. `slots` and
+    // `schedule` are { booked, cancelled }, from watchSlots and watchAllLessons.
+    const slotsWithoutLessons = (slots, schedule) => {
+        const used = flatten(schedule).slots;
+        return Object.entries(slots.booked)
+            .flatMap(([dateKey, taken]) => taken.map(({ time }) => ({ dateKey, time })))
+            .filter(s => !used.has(slotId(s.dateKey, s.time)))
+            .sort((a, b) => lessonStart(a.dateKey, a.time) - lessonStart(b.dateKey, b.time));
+    };
+    // Frees such times. One that turns out to have a lesson after all is left alone.
+    const freeSlots = async (db, slots) => {
+        for (const { dateKey, time } of slots) await db.runTransaction(async tx => {
+            const id = slotId(dateKey, time);
+            const owner = await tx.get(db.collection(OWNERS).doc(id));
+            const { familyId, bookingId } = (owner.exists && owner.data()) || {};
+            const lesson = familyId && bookingId && await tx.get(bookingRef(db, familyId, bookingId));
+            if (lesson && lesson.exists && activeSlot(lesson.data()) === id) return;
+            freeSlot(db, tx, id);
+        });
     };
 
     // Lessons booked before online changes existed have no owner record; add any missing ones
@@ -372,7 +394,7 @@ var SwimBookings = (function () {
             const data = { createdAt: firebase.firestore.Timestamp.fromMillis(0), ...storedLesson(it.lesson, it.dateKey, it.cancelled) };
             return w => w.set(bookingRef(db, it.familyId, it.id), data);
         });
-        slots.forEach((it, id) => writes.push(w => w.set(slotRef(db, id), slotData(it.dateKey, it.lesson.time))));
+        slots.forEach((it, id) => writes.push(w => w.set(slotRef(db, id), slotData(it.dateKey, it.lesson.time, it.lesson.poolId))));
         await commitInBatches(db, writes);
 
         const [savedLessons, savedSlots] = await Promise.all([db.collectionGroup(BOOKINGS).get({ source: 'server' }), db.collection(SLOTS).get({ source: 'server' })]);
@@ -387,6 +409,6 @@ var SwimBookings = (function () {
     return {
         SlotTakenError, newFamilyId, rememberedFamilies, rememberFamily, forgetFamilies, familyPath, familyFromLink,
         indexLessons, watchSlots, watchAllLessons, watchFamily, watchLinks, watchAllLinks, relink, saveFamilies, createBookings,
-        lessonStart, isUpcoming, canChangeOnline, changeLesson, findTaken, addMissingOwners, withIds, applyDraft, addToDraft, saveDraft, same, deleteAll, getBackup, moveOldBookings
+        lessonStart, isUpcoming, canChangeOnline, changeLesson, findTaken, slotsWithoutLessons, freeSlots, addMissingOwners, withIds, applyDraft, addToDraft, saveDraft, same, deleteAll, getBackup, moveOldBookings
     };
 })();

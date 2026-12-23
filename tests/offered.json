@@ -1,0 +1,28 @@
+{
+  "about": "Which times are offered in June and early July 2027. tests.js checks that the calendar agrees, and rules.py that firestore.rules does. dateKey months count from 0. Any day not listed has no lessons.",
+  "poolId": "pool-a",
+  "pool": {
+    "dateWindowStart": "2027-06-07", "dateWindowEnd": "2027-06-30",
+    "weekdayTimeSettings": { "0": [], "2": ["10:00 AM", "10:30 AM"], "3": ["10:00 AM", "10:30 AM"], "4": [], "5": [], "6": ["12:00 PM"] },
+    "dateTimeSettings": {
+      "2027-5-13": ["9:00 AM"], "2027-5-15": ["1:00 PM"], "2027-5-16": [],
+      "2027-5-22": ["9:00 AM"], "2027-6-4": ["9:00 AM"]
+    },
+    "blockedDates": ["2027-5-21", "2027-5-22"], "blockedWeekdays": []
+  },
+  "site": { "blockedDates": ["2027-5-23"], "blockedWeekdays": [], "dateWindowStart": "", "dateWindowEnd": "" },
+  "offered": {
+    "2027-06-07": ["4:00 PM", "3:30 PM", "3:00 PM", "2:30 PM"],
+    "2027-06-08": ["10:00 AM", "10:30 AM"],
+    "2027-06-09": ["10:00 AM", "10:30 AM"],
+    "2027-06-12": ["12:00 PM"],
+    "2027-06-13": ["9:00 AM"],
+    "2027-06-14": ["4:00 PM", "3:30 PM", "3:00 PM", "2:30 PM"],
+    "2027-06-15": ["1:00 PM"],
+    "2027-06-19": ["12:00 PM"],
+    "2027-06-26": ["12:00 PM"],
+    "2027-06-28": ["4:00 PM", "3:30 PM", "3:00 PM", "2:30 PM"],
+    "2027-06-29": ["10:00 AM", "10:30 AM"],
+    "2027-06-30": ["10:00 AM", "10:30 AM"]
+  }
+}

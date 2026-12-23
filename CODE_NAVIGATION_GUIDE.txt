@@ -182,7 +182,7 @@ Status Colors:
 BOOKING STORAGE (bookings.js, firestore.rules)
 ================================================================================
 bookings.js holds all code that reads or writes bookings:
-  swimSlots       public; only says which date+times are taken
+  swimSlots       public; only says which date+times are taken, and for which pool
   swimFamilies    private; each family's lessons, under a long random family id
   swimLessons     settings, pools, notes, payments (admin-only except settings/pools)
 
@@ -203,6 +203,14 @@ saveDraft in bookings.js. changes.js then sends each family one email.
 firestore.rules is a reference copy. Changing it does nothing until the same rules are
 published in the Firebase console (Firestore Database -> Rules).
 
+WHICH TIMES CAN BE BOOKED is decided in two places that must agree: isDateBlocked and
+getLessonTimesForDate in the site, and isOffered in firestore.rules. If they differ, families are
+offered times that then fail to save. tests/offered.json lists what both should say. The rules
+don't limit Coach Conor.
+
+The rules can't check that a taken time has a lesson, so someone could still hold offered times
+with no lesson. The dashboard lists those at the top, with a button to open them up again.
+
 ================================================================================
 TESTS (tests/)
 ================================================================================
@@ -217,8 +225,13 @@ harness.js  the pretend database and email service, and the tools the tests use
 fakes.js    takes the place of Firebase and EmailJS on the page
 run.py      starts Chrome, cut off from the internet so nothing real can be saved or sent
 
+rules.py      tests firestore.rules on Google's practice database (python3 tests/rules.py). It
+              never contacts the live one. Needs Java 25; the first run downloads 140 MB
+offered.json  the times that both the calendar and the rules should offer
+
 They find buttons and fields by their wording and ids, so renaming one that a test uses means
-changing it in tests/ too. They don't check firestore.rules or how emails look.
+changing it in tests/ too. They don't check how emails look, and
+can't tell whether the live rules are the same as firestore.rules.
 
 ================================================================================
 BACKUPS (backup/)

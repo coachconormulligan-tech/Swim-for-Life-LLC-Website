@@ -273,6 +273,59 @@ test('Leaving the note blank books as usual and adds nothing', async () => {
     check(!JSON.stringify(coach).includes('Note from'), 'The email has an empty note.');
 });
 
+// ---- Offered times -------------------------------------------------------------------------
+// rules.py checks firestore.rules against the same list, so the two can't come to disagree.
+test('The calendar offers exactly the times that the database rules accept', async () => {
+    const table = await (await fetch('/tests/offered.json')).json();
+    world.database.put('swimLessons/poolSettings', { data: { [table.poolId]: table.pool } });
+    world.database.put('swimLessons/settings', table.site);
+    const page = await Page.open();
+    for (const [name, month, days] of [['June', 6, 30], ['July', 7, 5]]) {
+        if (month === 6) await page.openCalendar(name); else await page.click('Next month');
+        for (let d = 1; d <= days; d++) {
+            const expected = (table.offered[isoDay(month, d)] || []).slice(0, 2); // it shows the first two free times
+            const open = !page.day(name, d).disabled;
+            same(open, expected.length > 0, `${name} ${d}: whether it can be picked`);
+            if (!open) continue;
+            await page.pickDay(name, d);
+            same([...page.doc.querySelectorAll('#book-time option')].map(o => o.value), expected, `${name} ${d}: the times`);
+        }
+    }
+});
+
+test('A booking says which pool each of its times is for', async () => {
+    const page = await Page.open();
+    await page.book('July', 3, 'Weekly');
+    await isBooked(page);
+    same(world.database.find('swimSlots/').map(s => s.poolId), [POOL, POOL, POOL], 'The database rules need the pool of each time.');
+});
+
+// ---- Times marked as taken without a lesson --------------------------------------------------
+test('The dashboard lists times that are taken without a lesson, and opens only those', async () => {
+    putLesson({ month: 6, day: 15, time: '4:00 PM' });
+    putSlot(6, 16, '4:00 PM');
+    putSlot(6, 9, '3:30 PM');
+    world.database.put(`swimSlotOwners/${dateKey(6, 9)}_3:30 PM`, { familyId: 'c'.repeat(48), bookingId: 'made-up' });
+    world.admin = true;
+    const page = await Page.open('?admin');
+    await until(() => page.text.includes('2 times are marked as taken but have no lesson'), 'the notice');
+    check(page.text.includes('June 9, 2027 at 3:30 PM; June 16, 2027 at 4:00 PM'), 'The notice lists the wrong times.');
+    await page.click('Open these times for booking');
+    await until(() => !page.text.includes('no lesson.'), 'the notice to go away');
+    same(world.database.find('swimSlots/').map(s => `${s.dateKey} ${s.time}`), [`${dateKey(6, 15)} 4:00 PM`], 'Only the time with a lesson should still be taken.');
+    same(world.database.find('swimSlotOwners/').length, 1, 'The private record of who had each time should go too.');
+    same(savedLessons(), ['June 15 4:00 PM'], 'The real lesson should be untouched.');
+});
+
+test('The dashboard says nothing when every taken time has a lesson', async () => {
+    putLesson({ month: 6, day: 15, time: '6:45 AM' }); // an irregular time that Coach Conor added
+    world.admin = true;
+    const page = await Page.open('?admin');
+    await until(() => lessonRows(page).length === 1, 'the lesson on the dashboard');
+    await settle();
+    check(!page.text.includes('marked as taken'), 'The notice is showing for a time that has a lesson.');
+});
+
 // ---- Printing ------------------------------------------------------------------------------
 test('Whatever a family types is printed as text, never run as code', async () => {
     const code = (n) => `<img src="x" onerror="alert(${n})">`;

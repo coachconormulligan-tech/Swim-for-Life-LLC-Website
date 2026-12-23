@@ -200,6 +200,23 @@
             });
         }, [isAdmin]);
 
+        // Times marked as taken with no lesson, for the notice at the top of the dashboard.
+        const [takenSlots, setTakenSlots] = useState({ booked: {} });
+        const [freeing, setFreeing] = useState(false);
+        useEffect(() => {
+            setTakenSlots({ booked: {} });
+            if (isAdmin && db) return SwimBookings.watchSlots(db, setTakenSlots, error => console.error('Error loading taken times:', error));
+        }, [isAdmin]);
+        const emptySlots = isAdmin && scheduleState === 'ready' ? SwimBookings.slotsWithoutLessons(takenSlots, savedSchedule) : [];
+        const freeEmptySlots = async () => {
+            setFreeing(true);
+            try { await SwimBookings.freeSlots(db, emptySlots); }
+            catch (e) {
+                console.error('Error freeing times:', e);
+                alert('Some of those times could not be opened up again. Please check your connection and try again.');
+            } finally { setFreeing(false); }
+        };
+
         // A private link from an email (?lessons#family=..., or #family=... in older ones): remember
         // it on this device, take the private part out of the address bar, and show the lessons page.
         useEffect(() => {
@@ -405,6 +422,8 @@
         // Times a family can choose on a day, the same ones the booking form would offer. `held`
         // is slots they have already picked for their other lessons.
         const getOpenTimes = (year, month, day, poolId, held = []) => {
+            // A lesson with no pool, or one that has since been removed, has no open times
+            if (pools.length > 0 && !poolSettings[poolId]) return [];
             if (isDateBlocked(year, month, day, poolId)) return [];
             const dateKey = `${year}-${month}-${day}`;
             const taken = [...getActiveLessons(dateKey), ...held.filter(s => s.dateKey === dateKey)].map(l => l.time);
@@ -1710,6 +1729,13 @@ END:VEVENT
                             <div className="admin-notice">
                                 <p><strong>Online booking is closed until your existing lessons are moved.</strong> This copies them into private storage so visitors can no longer see families' details. A backup file downloads first, and the old copy is not deleted.</p>
                                 <button className="btn btn-primary" disabled={savingIndicator} onClick={moveOldBookings}>Back up and move lessons</button>
+                            </div>
+                        )}
+                        {emptySlots.length > 0 && (
+                            <div className="admin-notice">
+                                <p><strong>{emptySlots.length === 1 ? 'One time is' : `${emptySlots.length} times are`} marked as taken but {emptySlots.length === 1 ? 'has' : 'have'} no lesson.</strong> Families can't book {emptySlots.length === 1 ? 'it' : 'them'}. This can happen when someone tampers with the booking page.</p>
+                                <p>{emptySlots.slice(0, 8).map(({ dateKey, time }) => { const [y, m, d] = dateKey.split('-').map(Number); return `${new Date(y, m, d).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} at ${time}`; }).join('; ')}{emptySlots.length > 8 && `; and ${emptySlots.length - 8} more`}</p>
+                                <button className="btn btn-primary" disabled={freeing} onClick={freeEmptySlots}>{freeing ? 'Opening…' : `Open ${emptySlots.length === 1 ? 'this time' : 'these times'} for booking`}</button>
                             </div>
                         )}
                         <div className="admin-tabs">

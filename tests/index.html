@@ -3,7 +3,16 @@
 <title>Swim for Life tests</title>
 <!-- Opened by run.py. The site itself runs in a frame, one fresh frame per visit. -->
 <body>
+<script>
+    // A mistake in a test file would otherwise skip its tests without a word
+    const mistakes = [];
+    addEventListener('error', (e) => mistakes.push(e.message ? `${e.message} (${e.filename.split('/').pop()}, line ${e.lineno})` : `${e.target.src} did not load`), true);
+</script>
 <script src="harness.js"></script>
 <script src="tests.js"></script>
-<script>runTests();</script>
+<script>
+    const tellRunner = (news) => fetch('/news', { method: 'POST', body: JSON.stringify(news) });
+    if (mistakes.length) tellRunner({ name: 'Loading the test files', ok: false, error: mistakes.join('\n') }).then(() => tellRunner({ done: true }));
+    else runTests();
+</script>
 </body>

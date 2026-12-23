@@ -196,6 +196,11 @@ saveDraft in bookings.js. changes.js then sends each family one email.
 firestore.rules is a reference copy. Changing it does nothing until the same rules are
 published in the Firebase console (Firestore Database -> Rules).
 
+APP CHECK (startAppCheck in firebase-config.js) tells Google which requests come from the real site.
+It is watch-only until Enforce is clicked in the Firebase console (Security -> App Check). It is on only
+when RECAPTCHA_KEY is filled in, and only on the live site. Before enforcing, check that the nightly
+backup still works, since it does not use App Check, and give the local preview a debug token.
+
 WHICH TIMES CAN BE BOOKED is decided in two places that must agree: isDateBlocked and
 getLessonTimesForDate in the site, and isOffered in firestore.rules. If they differ, families are
 offered times that then fail to save. tests/offered.json lists what both should say. The rules

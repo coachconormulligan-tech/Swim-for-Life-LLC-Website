@@ -33,7 +33,7 @@ CHROMES = [os.environ.get('CHROME'), '/Applications/Google Chrome.app/Contents/M
            'google-chrome', 'google-chrome-stable', 'chromium']
 
 SCRIPT = re.compile(r'<script[^>]*\ssrc="(https?:[^"]+)"[^>]*></script>')
-REPLACED = ('firebase-app', 'firebase-firestore', 'firebase-auth', '@emailjs/browser')
+REPLACED = ('firebase-app-check', 'firebase-app-compat', 'firebase-firestore', 'firebase-auth', '@emailjs/browser')
 
 
 def app_page():

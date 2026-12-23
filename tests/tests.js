@@ -445,6 +445,33 @@ test('The dashboard says nothing when every taken time has a lesson', async () =
     check(!page.text.includes('marked as taken'), 'The notice is showing for a time that has a lesson.');
 });
 
+// ---- App Check ---------------------------------------------------------------------------
+test('A blocked or slow reCAPTCHA never keeps the site waiting', async () => {
+    const page = await Page.open(), w = page.window;
+    let provider, answer;
+    w.firebase.appCheck = Object.assign(() => ({ activate: (p) => { provider = p; } }), {
+        ReCaptchaEnterpriseProvider: class { getToken() { return new Promise(resolve => { answer = resolve; }); } }
+    });
+    w.APP_CHECK_WAIT = 300;
+    w.startAppCheck();
+    // How asking for a token ends, or 'still waiting' after two seconds.
+    const ask = () => Promise.race([provider.getToken().catch(() => 'went ahead without it'), new Promise(r => setTimeout(r, 2000, 'still waiting'))]);
+    same(await ask(), 'went ahead without it', 'When reCAPTCHA never answers:');
+    const late = answer;
+    late('token');
+    await settle();
+    const next = ask();
+    answer('token 2');
+    same(await next, 'token 2', 'When reCAPTCHA answers after all:');
+
+    w.APP_CHECK_WAIT = 60000;
+    const blocked = ask();
+    const script = Object.assign(page.doc.createElement('div'), { src: 'https://www.google.com/recaptcha/enterprise.js' });
+    page.doc.body.append(script);
+    script.dispatchEvent(new w.Event('error'));
+    same(await blocked, 'went ahead without it', 'When the browser blocks reCAPTCHA:');
+});
+
 // ---- Printing ------------------------------------------------------------------------------
 test('Whatever a family types is printed as text, never run as code', async () => {
     const code = (n) => `<img src="x" onerror="alert(${n})">`;

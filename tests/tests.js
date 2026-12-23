@@ -241,3 +241,34 @@ test('Lessons on the same day are listed by the clock', async () => {
     const rows = await until(() => { const r = lessonRows(page); return r.length === 4 && r; }, 'the lessons on the dashboard');
     same(rows.map(r => /Nine|Ten|Twelve|One/.exec(r)[0]), ['Nine', 'Ten', 'Twelve', 'One'], 'The lessons are in the wrong order.');
 });
+
+// ---- A note from the family ----------------------------------------------------------------
+test('A note from the family reaches Coach Conor by email and in the dashboard', async () => {
+    const page = await Page.open();
+    await page.book('June', 15, 'Weekly', '  Nervous about deep water.\nWants to join a swim team.  ');
+    await isBooked(page);
+    const saved = world.database.find('/swimBookings/');
+    check(saved.length === 5 && saved.every(l => l.familyNotes === 'Nervous about deep water.\nWants to join a swim team.'), 'The note was not saved with every lesson.');
+    const { family, coach } = await oneEmailEach();
+    mentions(coach, 'Nervous about deep water.');
+    check(!JSON.stringify(family).includes('Nervous'), 'The note should only be emailed to Coach Conor.');
+    page.close();
+
+    world.admin = true;
+    const dashboard = await Page.open('?admin');
+    await dashboard.click('Students');
+    (await until(() => [...dashboard.doc.querySelectorAll('#app-root div')].filter(d => d.style.cursor === 'pointer' && d.innerText.includes('Amy')).pop(), 'Amy in the student list')).click();
+    const notes = await until(() => dashboard.doc.querySelector('.family-notes'), 'the note on Amy\'s page');
+    same(notes.querySelectorAll('.family-note').length, 1, 'The note should be listed once, not once per lesson.');
+    check(notes.innerText.includes('Wants to join a swim team.') && notes.innerText.includes('June 1, 2027'), 'The note or its date is missing.');
+});
+
+test('Leaving the note blank books as usual and adds nothing', async () => {
+    const page = await Page.open();
+    await page.book('June', 15, 'Single', '   ');
+    await isBooked(page);
+    const [lesson] = world.database.find('/swimBookings/');
+    check(!('familyNotes' in lesson), 'A blank note should not be saved.');
+    const { coach } = await oneEmailEach();
+    check(!JSON.stringify(coach).includes('Note from'), 'The email has an empty note.');
+});

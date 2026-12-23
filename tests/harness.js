@@ -234,8 +234,9 @@ class Page {
     day(month, day) { return this.button(new RegExp(`, ${month} ${day}, `), '.days-grid'); }
     async pickDay(month, day) { await this.click(new RegExp(`, ${month} ${day}, `), '.days-grid'); }
 
-    // Fills in the booking form for Amy Smith and confirms. `type` is 'Weekly' or 'Single'.
-    async book(month, day, type) {
+    // Fills in the booking form for Amy Smith and confirms. `type` is 'Weekly' or 'Single'. `note`
+    // is what the family wants Coach Conor to know, if anything.
+    async book(month, day, type, note) {
         await this.openCalendar(month);
         await this.pickDay(month, day);
         await this.click(new RegExp(`^${type}`), '.booking-type-toggle');
@@ -245,6 +246,7 @@ class Page {
         await this.fill('#book-phone', '9195550123');
         await this.fill('#book-swimmer1-first', 'Amy');
         await this.fill('#book-birthday1', '2019-03-04');
+        if (note) await this.fill('#book-notes', note);
         await this.click('Book', '.booking-panel');
         await this.click('Confirm Booking', '[role=dialog]');
     }

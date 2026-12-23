@@ -1161,6 +1161,7 @@
                 'Other Adult': l.parent2Name || '',
                 'Other Adult Phone': l.parent2Phone || '',
                 'Other Adult Email': l.parent2Email || '',
+                'Family Note': l.familyNotes || '',
                 'Price': l.price || 0
             }));
             const ws = XLSX.utils.json_to_sheet(data);
@@ -1459,7 +1460,9 @@ END:VEVENT
                             id: lesson.id,
                             type: lesson.lessonType,
                             isCancelled,
-                            parentName: lesson.parentName
+                            parentName: lesson.parentName,
+                            familyNotes: lesson.familyNotes,
+                            createdAt: lesson.createdAt
                         });
                     }
                     
@@ -1508,7 +1511,9 @@ END:VEVENT
                             id: lesson.id,
                             type: lesson.lessonType,
                             isCancelled,
-                            parentName: lesson.parentName
+                            parentName: lesson.parentName,
+                            familyNotes: lesson.familyNotes,
+                            createdAt: lesson.createdAt
                         });
                     }
                 });
@@ -1563,6 +1568,16 @@ END:VEVENT
         // Swimmers booked with the same parent email are one family unless Coach Conor marks
         // otherwise. A shared last name alone never makes them family. The marks are
         // { swimmer's name in lowercase: family }, kept only for swimmers he has moved.
+        // What a student's family wrote when booking, newest first. A note is saved with every lesson
+        // in its booking, so each one is listed once: [{ text, written }]
+        const notesFromFamily = (student) => {
+            const written = {};
+            student.lessons.filter(l => l.familyNotes).forEach(l => {
+                const at = l.createdAt && l.createdAt.toMillis ? l.createdAt.toMillis() : 0;
+                written[l.familyNotes] = Math.max(at, written[l.familyNotes] || 0);
+            });
+            return Object.entries(written).map(([text, at]) => ({ text, written: at })).sort((a, b) => b.written - a.written);
+        };
         const studentKeyOf = (student) => student.name.toLowerCase().trim();
         const emailFamily = (email) => `email:${email.toLowerCase().trim()}`;
         const defaultFamily = (student) => {
@@ -2515,6 +2530,19 @@ END:VEVENT
                                                     </div>
                                                 )}
                                                 
+                                                {/* What the family wrote when booking */}
+                                                {notesFromFamily(selectedStudent).length > 0 && (
+                                                    <div className="family-notes">
+                                                        <h4>From the Family</h4>
+                                                        {notesFromFamily(selectedStudent).map(({ text, written }) => (
+                                                            <div className="family-note" key={text}>
+                                                                <p>{text}</p>
+                                                                {written > 0 && <small>Written when booking on {new Date(written).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</small>}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+
                                                 {/* Notes */}
                                                 <div style={{marginBottom: '1.5rem'}}>
                                                     <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Notes & Progress</h4>

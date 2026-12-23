@@ -101,6 +101,7 @@ footer { background: #0f172a; color: #94a3b8; text-align: center; padding: 2rem;
 .form-group label { display: block; font-weight: 600; font-size: 0.875rem; color: #475569; margin-bottom: 0.5rem; }
 .form-input, .form-select { width: 100%; padding: 0.75rem 1rem; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 1rem; font-family: inherit; transition: all 0.2s ease; background: white; }
 .form-input:focus, .form-select:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15); }
+textarea.form-input { display: block; resize: vertical; min-height: 5.5rem; }
 .form-input.error { border-color: #ef4444; background: #fef2f2; }
 .error-message { color: #dc2626; font-size: 0.75rem; margin-top: 0.25rem; }
 .btn-row { display: flex; gap: 1rem; margin-top: 1.5rem; }
@@ -291,3 +292,8 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 .family-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; background: #f8fafc; padding: 0.625rem 1rem; border-radius: 8px; margin-bottom: 0.5rem; font-size: 0.875rem; }
 .link-btn { background: none; border: none; padding: 0; font: inherit; color: #1e40af; text-decoration: underline; cursor: pointer; }
 .family-btn { padding: 0.3rem 0.6rem; background: white; border: 1px solid #94a3b8; border-radius: 6px; font: inherit; font-size: 0.75rem; color: #334155; cursor: pointer; }
+.family-notes { margin-bottom: 1.5rem; }
+.family-notes h4 { margin: 0 0 0.75rem; font-size: 0.875rem; color: #475569; text-transform: uppercase; letter-spacing: 0.05em; }
+.family-note { background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 0.5rem; }
+.family-note p { white-space: pre-line; overflow-wrap: anywhere; font-size: 0.9rem; color: #1e293b; line-height: 1.5; }
+.family-note small { color: #64748b; }

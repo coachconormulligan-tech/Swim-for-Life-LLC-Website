@@ -209,7 +209,7 @@ var LessonEmails = (function () {
                     subject: `New booking: ${who}, ${one ? `${shortDay(slots[0])} at ${slots[0].time}` : `${count(slots.length)} from ${shortDay(slots[0])}`}`,
                     heading: 'New booking',
                     message: one ? `${parent} scheduled a lesson for ${who} on ${when(slots[0])}.` : `${parent} scheduled ${count(slots.length)} for ${who}, starting ${when(slots[0])}.`,
-                    sections: [location(info), box(one ? 'New lesson' : 'New lessons', list(slots)), contactRows(info), lessonRows('Lesson details', info, slots.length)]
+                    sections: [location(info), box(one ? 'New lesson' : 'New lessons', list(slots)), contactRows(info), info.lesson.familyNotes && box(`Note from ${parent}`, info.lesson.familyNotes, 'note'), lessonRows('Lesson details', info, slots.length)]
                 };
             },
             rescheduled: (info) => ({

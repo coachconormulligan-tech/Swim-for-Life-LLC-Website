@@ -40,7 +40,7 @@ service cloud.firestore {
 
     // Whether every held time has to say which pool it is for. It stays false until nobody still
     // has an older copy of the site open, since those don't say; then change it to true.
-    function poolIsRequired() { return false; }
+    function poolIsRequired() { return true; }
 
     // Whether the site offers this time at this pool: isDateBlocked and getLessonTimesForDate in
     // App.js, from the same settings. `day` is the date as in 2027-06-07, which sorts by date.

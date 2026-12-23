@@ -28,9 +28,17 @@ const DoneBar = ({ message, busy, disabled, onUndo, onDone }) => (
     <div className="done-bar" role="region" aria-label="Unfinished changes">
         <p>{busy || <><strong>{message}</strong> Keep making changes, or click Done.</>}</p>
         {onUndo && <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={onUndo}>Undo all</button>}
-        <button type="button" className="btn btn-success" disabled={!!busy || disabled} onClick={onDone}>Done</button>
+        <button type="button" className="btn btn-primary" disabled={!!busy || disabled} onClick={onDone}>Done</button>
     </div>
 );
+// A time for a lesson, picked by tapping it. `labelId` is the id of the heading above.
+const TimeButtons = ({ labelId, times, value, onChange }) => (
+    <div className="time-buttons" role="group" aria-labelledby={labelId}>
+        {times.map(t => <button type="button" key={t} className={`time-btn ${t === value ? 'active' : ''}`} aria-pressed={t === value} onClick={() => onChange(t)}>{t}</button>)}
+    </div>
+);
+// Slides the page to something, or jumps there for people who have animations turned off.
+const slideTo = (element, block = 'start') => element && element.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block });
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAYS_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MAX_LESSONS = 4;
@@ -73,7 +81,7 @@ const splitName = (name) => {
 };
 // First and last name fields for a name that is saved whole. Nothing counts as entered until
 // there is a first name.
-const NameInputs = ({ id, value, onChange, label = '', firstRequired, lastHint = '', compact }) => {
+const NameInputs = ({ id, value, onChange, label = '', firstRequired, lastHint = '', compact, error }) => {
     const [parts, setParts] = useState(() => splitName(value));
     const sent = React.useRef(value || '');
     // Only take on a new value from outside, such as saved details being filled in.
@@ -85,13 +93,14 @@ const NameInputs = ({ id, value, onChange, label = '', firstRequired, lastHint =
         sent.current = first && [first, next.last.trim()].filter(Boolean).join(' ');
         onChange(sent.current);
     };
-    const field = (key, text, required, hint) => (
+    const field = (key, text, required, hint, problem) => (
         <div className="form-group" style={compact ? { margin: 0 } : undefined}>
             <label htmlFor={`${id}-${key}`} style={compact ? { fontSize: '0.75rem' } : undefined}>{label}{text}{required && <> <span className="req">*</span></>}{hint && <span className="optional"> {hint}</span>}</label>
-            <input id={`${id}-${key}`} type="text" autoComplete="off" maxLength="80" required={required} value={parts[key]} onChange={(e) => update({ [key]: e.target.value })} className="form-input" style={compact ? { margin: 0 } : undefined} placeholder={compact ? undefined : text} />
+            <input id={`${id}-${key}`} type="text" autoComplete="off" maxLength="80" required={required} value={parts[key]} onChange={(e) => update({ [key]: e.target.value })} aria-invalid={!!problem} aria-describedby={problem ? `${id}-${key}-error` : undefined} className={`form-input ${problem ? 'error' : ''}`} style={compact ? { margin: 0 } : undefined} placeholder={compact ? undefined : text} />
+            {problem && <div className="error-message" id={`${id}-${key}-error`}>{problem}</div>}
         </div>
     );
-    return <div className="name-row">{field('first', 'First Name', firstRequired)}{field('last', 'Last Name', false, lastHint)}</div>;
+    return <div className="name-row">{field('first', 'First Name', firstRequired, '', error)}{field('last', 'Last Name', false, lastHint)}</div>;
 };
 // Swimmers are often entered by first name only, so use the parent's last name for those.
 const getFamilyLastName = (student) => splitName(student.name).last || (student.parents || []).map(p => splitName(p.name).last).find(Boolean) || student.name || '';

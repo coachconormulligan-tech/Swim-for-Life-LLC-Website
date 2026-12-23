@@ -1,4 +1,30 @@
+    const PRICES = { private: 40, group: 70 };
+    // What a number of lessons costs, such as '12 lessons × $40 = $480'
+    const priceOf = (count, price) => count > 1 ? `${count} lessons × $${price} = $${count * price}` : `$${price}`;
+
+    const BLANK_FORM = { parentFirstName: '', parentLastName: '', swimmer1Name: '', swimmer1Birthday: '', swimmer2Name: '', swimmer2Birthday: '', email: '', phone: '', hasParent2: false, parent2Name: '', parent2Email: '', parent2Phone: '', familyNotes: '', lessonType: 'private' };
+
+    // What a family has picked and typed so far. Phones often reload a page after someone switches
+    // apps, so it is kept until they book or cancel, in this tab only: closing the tab removes it.
+    const BookingDraft = {
+        key: 'swimBookingDraft',
+        load() { try { return JSON.parse(sessionStorage.getItem(this.key)); } catch (e) { return null; } },
+        save(draft) { try { sessionStorage.setItem(this.key, JSON.stringify(draft)); } catch (e) { /* private browsing */ } },
+        clear() { try { sessionStorage.removeItem(this.key); } catch (e) { /* private browsing */ } }
+    };
+
+    // One field of the booking form, with its label and what is wrong with it, if anything.
+    const FormField = ({ id, label, required, error, onText, ...input }) => (
+        <div className="form-group">
+            <label htmlFor={id}>{label} {required ? <span className="req">*</span> : <span className="optional">(optional)</span>}</label>
+            <input id={id} required={required} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} onChange={(e) => onText(e.target.value)} className={`form-input ${error ? 'error' : ''}`} {...input} />
+            {error && <div className="error-message" id={`${id}-error`}>{error}</div>}
+        </div>
+    );
+
     const SwimLessonCalendar = ({ preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, familySchedule, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson }) => {
+        const [draft] = useState(() => BookingDraft.load());
+        const [draftRestored, setDraftRestored] = useState(!draft);
         const [selectedPool, setSelectedPool] = useState('');
         const [currentDate, setCurrentDate] = useState(() => { const f = getFirstAvailableDate(); return new Date(f.getFullYear(), f.getMonth(), 1); });
         const [selectedDate, setSelectedDate] = useState(null);
@@ -10,7 +36,7 @@
         const [showBookingForm, setShowBookingForm] = useState(false);
         const [bookingType, setBookingType] = useState('weekly');
         const [showConfirmModal, setShowConfirmModal] = useState(false);
-        const [formData, setFormData] = useState({ parentFirstName: '', parentLastName: '', swimmer1Name: '', swimmer1Birthday: '', swimmer2Name: '', swimmer2Birthday: '', email: '', phone: '', hasParent2: false, parent2Name: '', parent2Email: '', parent2Phone: '', familyNotes: '', lessonType: 'private' });
+        const [formData, setFormData] = useState(() => ({ ...BLANK_FORM, ...(draft && draft.formData) }));
         const [formErrors, setFormErrors] = useState({});
         const [hasAutoSelected, setHasAutoSelected] = useState(false);
         const [lookupStatus, setLookupStatus] = useState(null); // 'found', 'select', null
@@ -30,6 +56,16 @@
         const [bookingError, setBookingError] = useState('');
         const errorRef = React.useRef(null);
         const [emailFailed, setEmailFailed] = useState(false);
+        // The step below the calendar: the booking form, or a conflict to settle. On a phone it is
+        // off the screen, so the page slides to it after a day is picked.
+        const calendarRef = React.useRef(null), stepRef = React.useRef(null);
+        const [slides, setSlides] = useState(0);
+        const slideToStep = () => setSlides(n => n + 1);
+        useEffect(() => {
+            if (!slides || !stepRef.current) return;
+            stepRef.current.focus({ preventScroll: true });
+            slideTo(stepRef.current);
+        }, [slides]);
 
         // Helper to get lesson times for a specific weekday (uses selected pool if set)
         const getLessonTimesForDay = (dayIndex) => {
@@ -268,7 +304,33 @@
             if (!selectedDate || !selectedTime || isSaving || showConfirmModal) return;
             const free = getAvailableTimes(selectedDate);
             if (!free.includes(selectedTime)) setSelectedTime(free[0] || '');
-        }, [bookedLessons, isSaving, showConfirmModal]);
+        }, [bookedLessons, isSaving, showConfirmModal, draftRestored]);
+
+        // Put back what was picked and typed before the page reloaded, once the pools have loaded.
+        useEffect(() => {
+            if (draftRestored || !pools || pools.length === 0) return;
+            setDraftRestored(true);
+            const { selectedPool: poolId, selectedDate: day } = draft;
+            if (!pools.some(p => p.id === poolId)) return;
+            handlePoolChange(poolId);
+            if (!day || isDateBlocked(day.year, day.month, day.day, poolId)) return;
+            setCurrentDate(new Date(day.year, day.month, 1));
+            setSelectedDate(day);
+            setSelectedTime(draft.selectedTime);
+            setBookingType(draft.bookingType);
+            setHasAutoSelected(true);
+            setShowBookingForm(true);
+            slideToStep();
+        }, [draftRestored, pools]);
+        useEffect(() => {
+            if (!draftRestored) return;
+            const typed = Object.entries(formData).some(([field, value]) => field !== 'lessonType' && value);
+            if (typed || showBookingForm) BookingDraft.save(pending
+                ? { formData, selectedPool, selectedDate: pending.start.date, selectedTime: pending.start.time, bookingType }
+                : { formData, selectedPool, selectedDate, selectedTime, bookingType });
+            else BookingDraft.clear();
+        }, [draftRestored, formData, selectedPool, selectedDate, selectedTime, bookingType, showBookingForm, pending]);
+
         // Ask before leaving with a weekly booking that isn't finished, since none of it is saved.
         useEffect(() => {
             if (!pending) return;
@@ -345,10 +407,11 @@
             
             setSelectedDate(selDate);
             setSelectedTime(availTime);
-            if (availTime && !showBookingForm && !reschedulingConflict) setShowBookingForm(true);
+            if (availTime && !reschedulingConflict) setShowBookingForm(true);
+            slideToStep();
         };
 
-        const resetForm = () => { setFormData({ parentFirstName: '', parentLastName: '', swimmer1Name: '', swimmer1Birthday: '', swimmer2Name: '', swimmer2Birthday: '', email: '', phone: '', hasParent2: false, parent2Name: '', parent2Email: '', parent2Phone: '', familyNotes: '', lessonType: preselectedType || 'private' }); setFormErrors({}); setBookingError(''); setShowBookingForm(false); setBookingType('weekly'); };
+        const resetForm = () => { setFormData({ ...BLANK_FORM, lessonType: preselectedType || 'private' }); setFormErrors({}); setBookingError(''); setShowBookingForm(false); setBookingType('weekly'); };
 
         // Save lessons for these dates ({ year, month, day, time }) and wait for the server to
         // confirm. Returns whether it worked; if not, nothing was booked and the parent is told.
@@ -407,7 +470,37 @@
         };
 
         const parentFullName = [formData.parentFirstName, formData.parentLastName].map(n => n.trim()).filter(Boolean).join(' ');
-        const handleBookClick = () => { if (!selectedDate || !selectedTime) return; if (!validateEmail(formData.email)) { setFormErrors(e => ({...e, email: 'Please enter a valid email'})); return; } if (!validatePhone(formData.phone)) { setFormErrors(e => ({...e, phone: 'Please enter a valid phone number'})); return; } if (formData.hasParent2 && formData.parent2Phone && !validatePhone(formData.parent2Phone)) { setFormErrors(e => ({...e, parent2Phone: 'Please enter a valid phone number, or leave this blank'})); return; } if (formData.hasParent2 && formData.parent2Email && !validateEmail(formData.parent2Email)) { setFormErrors(e => ({...e, parent2Email: 'Please enter a valid email, or leave this blank'})); return; } setShowConfirmModal(true); };
+        const setField = (field, value) => {
+            setFormData(data => ({ ...data, [field]: value }));
+            setFormErrors(errors => errors[field] ? { ...errors, [field]: null } : errors);
+        };
+        const isBirthday = (value) => { const day = value && parseBirthday(value), today = new Date(); today.setHours(0, 0, 0, 0); return !!day && day < today && day.getFullYear() > 1900; };
+        // What still has to be filled in or fixed, in the order of the form: [field, the id of its input, message]
+        const findProblems = () => {
+            const f = formData, group = f.lessonType === 'group';
+            return [
+                !f.parentFirstName.trim() && ['parentFirstName', 'book-parent-first', 'Please enter your first name'],
+                !f.parentLastName.trim() && ['parentLastName', 'book-parent-last', 'Please enter your last name'],
+                !validateEmail(f.email) && ['email', 'book-email', f.email ? 'Please enter a valid email' : 'Please enter your email'],
+                !validatePhone(f.phone) && ['phone', 'book-phone', f.phone ? 'Please enter a valid phone number' : 'Please enter your phone number'],
+                f.hasParent2 && !f.parent2Name && ['parent2Name', 'book-parent2-first', 'Please enter their first name, or remove this person'],
+                f.hasParent2 && f.parent2Phone && !validatePhone(f.parent2Phone) && ['parent2Phone', 'book-parent2-phone', 'Please enter a valid phone number, or leave this blank'],
+                f.hasParent2 && f.parent2Email && !validateEmail(f.parent2Email) && ['parent2Email', 'book-parent2-email', 'Please enter a valid email, or leave this blank'],
+                !f.swimmer1Name && ['swimmer1Name', 'book-swimmer1-first', "Please enter the swimmer's first name"],
+                !isBirthday(f.swimmer1Birthday) && ['swimmer1Birthday', 'book-birthday1', "Please enter the swimmer's birthday"],
+                group && !f.swimmer2Name && ['swimmer2Name', 'book-swimmer2-first', "Please enter the swimmer's first name"],
+                group && !isBirthday(f.swimmer2Birthday) && ['swimmer2Birthday', 'book-birthday2', "Please enter the swimmer's birthday"]
+            ].filter(Boolean);
+        };
+        const handleBookClick = () => {
+            if (!selectedDate || !selectedTime) { slideToStep(); return; }
+            const problems = findProblems();
+            setFormErrors(Object.fromEntries(problems.map(([field, , message]) => [field, message])));
+            if (problems.length === 0) { setShowConfirmModal(true); return; }
+            const first = document.getElementById(problems[0][1]);
+            first.focus({ preventScroll: true });
+            slideTo(first, 'center');
+        };
 
         // Tell the family and Coach Conor what was booked
         const sendBookingEmails = async () => {
@@ -490,7 +583,7 @@
         // Nothing is emailed or shown as booked until the server has confirmed the save.
         const confirmBooking = async () => {
             if (isSaving) return;
-            const lessonInfo = { time: selectedTime, parentName: parentFullName, swimmer1Name: formData.swimmer1Name, swimmer1Birthday: formData.swimmer1Birthday, email: formData.email, phone: formData.phone, lessonType: formData.lessonType, price: formData.lessonType === 'private' ? 40 : 70, poolId: selectedPool };
+            const lessonInfo = { time: selectedTime, parentName: parentFullName, swimmer1Name: formData.swimmer1Name, swimmer1Birthday: formData.swimmer1Birthday, email: formData.email, phone: formData.phone, lessonType: formData.lessonType, price: PRICES[formData.lessonType], poolId: selectedPool };
             if (formData.hasParent2) Object.assign(lessonInfo, secondAdultOf(formData));
             if (formData.familyNotes.trim()) lessonInfo.familyNotes = formData.familyNotes.trim();
             if (formData.lessonType === 'group') { lessonInfo.swimmer2Name = formData.swimmer2Name; lessonInfo.swimmer2Birthday = formData.swimmer2Birthday; }
@@ -554,6 +647,7 @@
             setSelectedDate(closest ? { year: closest.year, month: closest.month, day: closest.day } : null);
             setSelectedTime(closest ? closest.time : '');
             if (conflict) setCurrentDate(closest ? new Date(closest.year, closest.month, 1) : new Date(conflict.date.getFullYear(), conflict.date.getMonth(), 1));
+            if (conflict) slideToStep();
             else if (slots.length > 0) setShowReview(true);
             else startOver();
         };
@@ -571,6 +665,7 @@
             setCurrentDate(new Date(date.year, date.month, 1));
             setSelectedDate(date);
             setSelectedTime(time);
+            slideToStep();
         };
         const pendingSlots = pending ? [...pending.slots].sort((a, b) => new Date(a.year, a.month, a.day) - new Date(b.year, b.month, b.day)) : [];
         // Books every week at once. If someone else has just booked one of the times, nothing is
@@ -613,6 +708,9 @@
         })();
         const weeklyCount = selectedDate && selectedTime ? countWeeklyLessons(selectedDate, selectedTime) : 0;
         const lastLessonDate = selectedDate && selectedTime ? getLastLessonDate(selectedDate, selectedTime) : null;
+        const pickedDay = selectedDate && new Date(selectedDate.year, selectedDate.month, selectedDate.day);
+        const shortDay = (date) => date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        const price = PRICES[formData.lessonType];
         const startDateStr = selectedDate ? new Date(selectedDate.year, selectedDate.month, selectedDate.day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
         const endDateStr = lastLessonDate ? lastLessonDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 
@@ -636,12 +734,12 @@
         return (
             <div className="calendar-container">
                 {hasFamily && <p className="lessons-link">Already booked? <a href="?lessons">See or change your lessons</a></p>}
-                {bookingError && !showReview && <div className="booking-error" role="alert" ref={errorRef}>{bookingError}</div>}
+                {bookingError && !showReview && !reschedulingConflict && <div className="booking-error" role="alert" ref={errorRef}>{bookingError}</div>}
 
                 {/* Pool selector — must be chosen before date/time */}
                 {pools && pools.length > 0 && (
                     <div className="form-group" style={{marginBottom: '1.5rem'}}>
-                        <label htmlFor="book-pool" style={{fontWeight: 600, color: '#1e40af', marginBottom: '0.5rem', display: 'block'}}>Select a Pool <span className="req">*</span></label>
+                        <label htmlFor="book-pool" style={{fontWeight: 600, color: 'var(--navy)', marginBottom: '0.5rem', display: 'block'}}>Select a Pool <span className="req">*</span></label>
                         <select
                             id="book-pool"
                             value={selectedPool}
@@ -654,7 +752,7 @@
                             ))}
                         </select>
                         {!selectedPool && (
-                            <p style={{fontSize: '0.875rem', color: '#64748b', marginTop: '0.5rem'}}>Please select a pool above to view available dates and times.</p>
+                            <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginTop: '0.5rem'}}>Please select a pool above to view available dates and times.</p>
                         )}
                     </div>
                 )}
@@ -662,7 +760,7 @@
                 {/* Calendar (only shown once a pool is selected, or if no pools configured yet) */}
                 {(selectedPool || !pools || pools.length === 0) && <>
                 {noOpenings ? noOpeningsNotice() : <>
-                <div className="calendar-header"><button onClick={() => setCurrentDate(new Date(year, month - 1, 1))} className="nav-btn" aria-label="Previous month"><ChevronLeft /></button><h3 aria-live="polite">{monthName} {year}</h3><button onClick={() => setCurrentDate(new Date(year, month + 1, 1))} className="nav-btn" aria-label="Next month"><ChevronRight /></button></div>
+                <div className="calendar-header" ref={calendarRef}><button onClick={() => setCurrentDate(new Date(year, month - 1, 1))} className="nav-btn" aria-label="Previous month"><ChevronLeft /></button><h3 aria-live="polite">{monthName} {year}</h3><button onClick={() => setCurrentDate(new Date(year, month + 1, 1))} className="nav-btn" aria-label="Next month"><ChevronRight /></button></div>
                 <div className="weekdays">{DAYS.map((d, i) => <div key={d} className={`weekday${getLessonTimesForDay(i).length === 0 ? ' blocked' : ''}`}>{d}</div>)}</div>
                 <div className="days-grid">
                     {[...Array(firstDay)].map((_, i) => <div key={`e-${i}`} className="day-cell empty" />)}
@@ -702,10 +800,11 @@
                         else if (isInConflictWeek && !isPast && !blocked && !isTodayDate) cn += ' conflict-week';
                         if (isSelected && !isConflictDay) cn += ' selected';
                         
-                        const canClick = !isPast && !isTodayDate && !blocked;
+                        const isFull = !isPast && !isTodayDate && !blocked && getAvailableTimes({ year, month, day }).length === 0;
+                        if (isFull) cn += ' full';
+                        const canClick = !isPast && !isTodayDate && !blocked && !isFull;
                         
-                        const freeCount = maxForDay - bookedCount;
-                        const status = isPast ? 'past' : isTodayDate ? 'today, unavailable' : blocked ? 'unavailable' : freeCount > 0 ? 'times available' : 'fully booked';
+                        const status = isPast ? 'past' : isTodayDate ? 'today, unavailable' : blocked ? 'unavailable' : isFull ? 'fully booked' : 'times available';
                         const label = `${date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}, ${status}${isConflictDay ? ', scheduling conflict' : ''}`;
 
                         return (
@@ -718,8 +817,8 @@
                                         ))}
                                     </div>
                                 )}
-                                {isConflictDay && !isPast && <div style={{fontSize: '0.65rem', color: '#dc2626', marginTop: '4px', fontWeight: 600}}>Conflict</div>}
-                                {isTodayDate && <div style={{fontSize: '0.65rem', color: '#92400e', marginTop: '4px'}}>Today</div>}
+                                {isConflictDay && !isPast && <div style={{fontSize: '0.65rem', color: 'var(--red)', marginTop: '4px', fontWeight: 600}}>Conflict</div>}
+                                {isTodayDate && <div style={{fontSize: '0.65rem', color: 'var(--amber)', marginTop: '4px'}}>Today</div>}
                                 {blocked && !isPast && !isTodayDate && !isConflictDay && <div className="unavailable-note">Unavailable</div>}
                                 {lastAvailableDateKey === dateKey && !isPast && !blocked && !isTodayDate && <div className="last-day-note">Last day of lessons this year</div>}
                             </button>
@@ -727,34 +826,44 @@
                     })}
                 </div>
 
-                <div className="legend"><div className="legend-item"><div className="legend-bar" style={{background: '#cbd5e1'}}></div><span>Booked</span></div><div className="legend-item"><div className="legend-bar" style={{background: '#93c5fd'}}></div><span>Available</span></div><div className="legend-item phone-only"><span className="legend-day">15</span><span>Unavailable</span></div></div>
+                <div className="legend"><div className="legend-item"><div className="legend-bar" style={{background: 'var(--line-strong)'}}></div><span>Booked</span></div><div className="legend-item"><div className="legend-bar" style={{background: 'var(--blue-mid)'}}></div><span>Available</span></div><div className="legend-item phone-only"><span className="legend-day">15</span><span>Unavailable</span></div></div>
                 </>}
 
                 {showBookingForm && !reschedulingConflict && selectedDate && (() => {
-                    const dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date(selectedDate.year, selectedDate.month, selectedDate.day).getDay()];
+                    const dayName = DAYS_FULL[pickedDay.getDay()], times = getAvailableTimes(selectedDate);
+                    const option = (type, title, detail, count) => (
+                        <button type="button" className={`booking-type-btn ${bookingType === type ? 'active' : ''}`} aria-pressed={bookingType === type} onClick={() => setBookingType(type)}>
+                            <span>{title}</span><small>{detail}</small>{count > 0 && <small>{priceOf(count, price)}</small>}
+                        </button>
+                    );
                     return (
-                    <div className="booking-panel">
-                        <h4>{bookingType === 'weekly' ? 'Weekly Lesson' : 'Single Lesson'} — {selectedTime} on {monthName} {selectedDate.day}, {selectedDate.year}</h4>
-                        <div className="booking-dates">
-                            <strong>Start Date:</strong> {startDateStr}
-                            {bookingType === 'weekly' && lastLessonDate && <> &nbsp;|&nbsp; <strong>End Date:</strong> {endDateStr} &nbsp;|&nbsp; <strong>{weeklyCount} lesson(s)</strong></>}
+                    <div className="booking-panel" tabIndex={-1} ref={stepRef}>
+                        <div className="step-heading"><h4>{pickedDay.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h4><button type="button" className="link-btn" onClick={() => slideTo(calendarRef.current)}>Change day</button></div>
+                        <div className="form-group">
+                            <div className="group-label" id="book-time">Choose a time <span className="req">*</span></div>
+                            {times.length > 0 ? <TimeButtons labelId="book-time" times={times} value={selectedTime} onChange={setSelectedTime} /> : <p className="error-message" role="alert">Every time on this day has just been booked. Please choose another day.</p>}
+                            <div className="field-hint">Lesson times become available as lessons are booked. If you'd like a time that isn't listed, please email <a href="mailto:coach.conor.mulligan@gmail.com">Coach Conor</a>.</div>
                         </div>
-                        <div className="booking-type-toggle"><button className={`booking-type-btn ${bookingType === 'weekly' ? 'active' : ''}`} aria-pressed={bookingType === 'weekly'} onClick={() => setBookingType('weekly')} style={{display: 'flex', flexDirection: 'column', alignItems: 'center'}}><span>Weekly ({weeklyCount})</span><span style={{fontSize: '0.75rem', fontWeight: 400, marginTop: '0.25rem'}}>{dayName}s, {new Date(selectedDate.year, selectedDate.month, selectedDate.day).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).replace(/(\w{3})/, '$1.')} - {lastLessonDate ? lastLessonDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).replace(/(\w{3})/, '$1.') : ''}</span></button><button className={`booking-type-btn ${bookingType === 'single' ? 'active' : ''}`} aria-pressed={bookingType === 'single'} onClick={() => setBookingType('single')} style={{display: 'flex', flexDirection: 'column', alignItems: 'center'}}><span>Single</span><span style={{fontSize: '0.75rem', fontWeight: 400, marginTop: '0.25rem'}}>{dayName}, {new Date(selectedDate.year, selectedDate.month, selectedDate.day).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).replace(/(\w{3})/, '$1.')}</span></button></div>
-                        
+                        <div className="form-group"><label htmlFor="book-type">Lesson Type <span className="req">*</span></label><select id="book-type" value={formData.lessonType} onChange={(e) => setField('lessonType', e.target.value)} className="form-select"><option value="private">Private (1 swimmer) - $40</option><option value="group">Group (2 swimmers) - $70</option></select></div>
+                        <div className="booking-type-toggle">
+                            {option('weekly', `Weekly (${weeklyCount})`, `${dayName}s, ${shortDay(pickedDay)} – ${lastLessonDate ? shortDay(lastLessonDate) : ''}`, weeklyCount)}
+                            {option('single', 'Single', `${dayName}, ${shortDay(pickedDay)}`, 1)}
+                        </div>
+
                         {/* Returning User Lookup */}
-                        <div style={{background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '10px', padding: '1rem', marginBottom: '1rem'}}>
-                            {!hasFamily && <div style={{fontSize: '0.875rem', color: '#0369a1'}}>🔄 <strong>Returning swimmer?</strong> Open the private link in your last confirmation email to fill this form in automatically.</div>}
+                        <div style={{background: 'var(--blue-pale)', border: '1px solid var(--blue-line)', borderRadius: 'var(--radius)', padding: '1rem', marginBottom: '1rem'}}>
+                            {!hasFamily && <div style={{fontSize: '0.875rem', color: 'var(--navy)'}}>🔄 <strong>Returning swimmer?</strong> Open the private link in your last confirmation email to fill this form in automatically.</div>}
                             {hasFamily && !lookupStatus && (
                                 <div style={{display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', justifyContent: 'space-between'}}>
-                                    <span style={{fontSize: '0.875rem', fontWeight: 600, color: '#0369a1'}}>🔄 Welcome back!</span>
-                                    <button onClick={lookupFamily} style={{padding: '0.625rem 1rem', background: '#0369a1', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 500, fontSize: '0.875rem', fontFamily: 'inherit'}}>Fill in my saved details</button>
+                                    <span style={{fontSize: '0.875rem', fontWeight: 600, color: 'var(--navy)'}}>🔄 Welcome back!</span>
+                                    <button onClick={lookupFamily} className="btn btn-primary btn-small">Fill in my saved details</button>
                                 </div>
                             )}
                             {lookupStatus === 'select' && lookupSwimmers.length > 1 && (
-                                <div style={{marginTop: '0.75rem', background: '#fef3c7', border: '1px solid #fde68a', borderRadius: '8px', padding: '0.75rem'}}>
-                                    <div style={{fontSize: '0.875rem', fontWeight: 600, color: '#92400e', marginBottom: '0.25rem'}}>Multiple swimmers found!</div>
-                                    <div style={{fontSize: '0.75rem', color: '#92400e', marginBottom: '0.5rem'}}>Select 1 for private lesson, or 2 for group lesson</div>
-                                    <div style={{fontSize: '0.8rem', color: '#475569', marginBottom: '0.75rem'}}>
+                                <div style={{marginTop: '0.75rem', background: 'var(--amber-light)', border: '1px solid var(--amber-line)', borderRadius: 'var(--radius)', padding: '0.75rem'}}>
+                                    <div style={{fontSize: '0.875rem', fontWeight: 600, color: 'var(--amber)', marginBottom: '0.25rem'}}>Multiple swimmers found!</div>
+                                    <div style={{fontSize: '0.75rem', color: 'var(--amber)', marginBottom: '0.5rem'}}>Select 1 for private lesson, or 2 for group lesson</div>
+                                    <div style={{fontSize: '0.8rem', color: 'var(--text)', marginBottom: '0.75rem'}}>
                                         <strong>{lookupData.parentName}</strong>
                                     </div>
                                     <div style={{display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '0.75rem'}}>
@@ -767,9 +876,9 @@
                                                 alignItems: 'center', 
                                                 gap: '0.5rem', 
                                                 padding: '0.5rem 0.75rem',
-                                                background: isSelected ? '#dbeafe' : 'white',
-                                                border: `2px solid ${isSelected ? '#3b82f6' : '#e2e8f0'}`,
-                                                borderRadius: '6px',
+                                                background: isSelected ? 'var(--blue-light)' : 'white',
+                                                border: `2px solid ${isSelected ? 'var(--blue)' : 'var(--line)'}`,
+                                                borderRadius: 'var(--radius)',
                                                 cursor: isDisabled ? 'not-allowed' : 'pointer',
                                                 opacity: isDisabled ? 0.5 : 1
                                             }}>
@@ -781,7 +890,7 @@
                                                     style={{cursor: isDisabled ? 'not-allowed' : 'pointer'}}
                                                 />
                                                 <span style={{fontWeight: 500}}>{swimmer.name}</span>
-                                                {swimmer.birthday && <span style={{color: '#64748b'}}>(age {calculateAge(swimmer.birthday)})</span>}
+                                                {swimmer.birthday && <span style={{color: 'var(--muted)'}}>(age {calculateAge(swimmer.birthday)})</span>}
                                             </label>
                                             );
                                         })}
@@ -790,105 +899,115 @@
                                         <button 
                                             onClick={confirmSwimmerSelection} 
                                             disabled={selectedSwimmerIndexes.length === 0}
-                                            style={{padding: '0.375rem 0.75rem', background: selectedSwimmerIndexes.length > 0 ? '#059669' : '#94a3b8', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: selectedSwimmerIndexes.length > 0 ? 'pointer' : 'not-allowed', fontFamily: 'inherit'}}
+                                            className="btn btn-primary btn-small"
                                         >{selectedSwimmerIndexes.length === 2 ? 'Use Both (Group)' : selectedSwimmerIndexes.length === 1 ? 'Use Selected (Private)' : 'Select Swimmer(s)'}</button>
-                                        <button onClick={clearLookup} style={{padding: '0.375rem 0.75rem', background: '#64748b', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}>Cancel</button>
+                                        <button onClick={clearLookup} className="btn btn-secondary btn-small">Cancel</button>
                                     </div>
                                 </div>
                             )}
                             
                             {lookupStatus === 'found' && lookupData && (
-                                <div style={{marginTop: '0.75rem', background: '#d1fae5', border: '1px solid #6ee7b7', borderRadius: '8px', padding: '0.75rem'}}>
-                                    <div style={{fontSize: '0.875rem', fontWeight: 600, color: '#059669', marginBottom: '0.5rem'}}>✓ Found your info!</div>
-                                    <div style={{fontSize: '0.8rem', color: '#475569', marginBottom: '0.5rem'}}>
+                                <div style={{marginTop: '0.75rem', background: 'var(--green-light)', border: '1px solid var(--green-line)', borderRadius: 'var(--radius)', padding: '0.75rem'}}>
+                                    <div style={{fontSize: '0.875rem', fontWeight: 600, color: 'var(--green)', marginBottom: '0.5rem'}}>✓ Found your info!</div>
+                                    <div style={{fontSize: '0.8rem', color: 'var(--text)', marginBottom: '0.5rem'}}>
                                         <strong>{lookupData.parentName}</strong> • {lookupData.swimmer1Name}{lookupData.swimmer2Name && `, ${lookupData.swimmer2Name}`}
                                     </div>
                                     <div style={{display: 'flex', gap: '0.5rem'}}>
-                                        <button onClick={applyLookupData} style={{padding: '0.375rem 0.75rem', background: '#059669', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}>Use This Info</button>
-                                        <button onClick={clearLookup} style={{padding: '0.375rem 0.75rem', background: '#64748b', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}>Cancel</button>
+                                        <button onClick={applyLookupData} className="btn btn-primary btn-small">Use This Info</button>
+                                        <button onClick={clearLookup} className="btn btn-secondary btn-small">Cancel</button>
                                     </div>
                                 </div>
                             )}
                         </div>
                         
                         <div className="required-legend">Fields marked with a red <span className="req">*</span> are required.</div>
-                        <div className="form-group"><label htmlFor="book-time">Time Slot <span className="req">*</span></label><select id="book-time" value={selectedTime} onChange={(e) => setSelectedTime(e.target.value)} className="form-select">{getAvailableTimes(selectedDate).length === 0 && <option value="">No times available on this day</option>}{getAvailableTimes(selectedDate).map(t => <option key={t} value={t}>{t}</option>)}</select><div className="field-hint">Lesson times become available as lessons are booked. If you'd like a time that isn't listed, please email <a href="mailto:coach.conor.mulligan@gmail.com" style={{color: '#1e40af'}}>Coach Conor</a>.</div></div>
-                        <div className="form-group"><label htmlFor="book-type">Lesson Type <span className="req">*</span></label><select id="book-type" value={formData.lessonType} onChange={(e) => setFormData({...formData, lessonType: e.target.value})} className="form-select"><option value="private">Private (1 swimmer) - $40</option><option value="group">Group (2 swimmers) - $70</option></select></div>
                         <div className="name-row">
-                            <div className="form-group"><label htmlFor="book-parent-first">Parent First Name <span className="req">*</span></label><input id="book-parent-first" autoComplete="given-name" required type="text" maxLength="80" value={formData.parentFirstName} onChange={(e) => setFormData({...formData, parentFirstName: e.target.value})} className="form-input" placeholder="First name" /></div>
-                            <div className="form-group"><label htmlFor="book-parent-last">Parent Last Name <span className="req">*</span></label><input id="book-parent-last" autoComplete="family-name" required type="text" maxLength="80" value={formData.parentLastName} onChange={(e) => setFormData({...formData, parentLastName: e.target.value})} className="form-input" placeholder="Last name" /></div>
+                            <FormField id="book-parent-first" label="Parent First Name" required autoComplete="given-name" type="text" maxLength="80" placeholder="First name" value={formData.parentFirstName} error={formErrors.parentFirstName} onText={(v) => setField('parentFirstName', v)} />
+                            <FormField id="book-parent-last" label="Parent Last Name" required autoComplete="family-name" type="text" maxLength="80" placeholder="Last name" value={formData.parentLastName} error={formErrors.parentLastName} onText={(v) => setField('parentLastName', v)} />
                         </div>
-                        <div className="form-group"><label htmlFor="book-email">Email <span className="req">*</span></label><input id="book-email" autoComplete="email" required aria-invalid={!!formErrors.email} aria-describedby={formErrors.email ? 'book-email-error' : undefined} type="email" value={formData.email} onChange={(e) => { setFormData({...formData, email: e.target.value}); if (formErrors.email && validateEmail(e.target.value)) setFormErrors({...formErrors, email: null}); }} className={`form-input ${formErrors.email ? 'error' : ''}`} placeholder="example@email.com" />{formErrors.email && <div className="error-message" id="book-email-error" role="alert">{formErrors.email}</div>}</div>
-                        <div className="form-group"><label htmlFor="book-phone">Phone Number <span className="req">*</span></label><input id="book-phone" autoComplete="tel" required aria-invalid={!!formErrors.phone} aria-describedby={formErrors.phone ? 'book-phone-error' : undefined} type="tel" value={formData.phone} onChange={(e) => { const f = formatPhoneNumber(e.target.value); setFormData({...formData, phone: f}); if (formErrors.phone && validatePhone(f)) setFormErrors({...formErrors, phone: null}); }} className={`form-input ${formErrors.phone ? 'error' : ''}`} placeholder="(555) 123-4567" />{formErrors.phone && <div className="error-message" id="book-phone-error" role="alert">{formErrors.phone}</div>}</div>
+                        <FormField id="book-email" label="Email" required autoComplete="email" type="email" placeholder="example@email.com" value={formData.email} error={formErrors.email} onText={(v) => setField('email', v)} />
+                        <FormField id="book-phone" label="Phone Number" required autoComplete="tel" type="tel" placeholder="(555) 123-4567" value={formData.phone} error={formErrors.phone} onText={(v) => setField('phone', formatPhoneNumber(v))} />
                         {!formData.hasParent2 && <button type="button" className="add-adult" onClick={() => setFormData({...formData, hasParent2: true})}>+ Add another parent or caregiver <span className="optional">(optional)</span></button>}
                         {formData.hasParent2 && <div className="section-divider">
                             <div className="section-title">Other Parent or Caregiver</div>
                             <p className="field-hint" style={{margin: '-0.5rem 0 1rem'}}>For Coach Conor's records. Lesson emails go only to the first parent.</p>
-                            <NameInputs id="book-parent2" firstRequired lastHint="(optional)" value={formData.parent2Name} onChange={(name) => setFormData({...formData, parent2Name: name})} />
-                            <div className="form-group"><label htmlFor="book-parent2-phone">Phone Number <span className="optional">(optional)</span></label><input id="book-parent2-phone" autoComplete="off" aria-invalid={!!formErrors.parent2Phone} aria-describedby={formErrors.parent2Phone ? 'book-parent2-phone-error' : undefined} type="tel" value={formData.parent2Phone} onChange={(e) => { setFormData({...formData, parent2Phone: formatPhoneNumber(e.target.value)}); setFormErrors({...formErrors, parent2Phone: null}); }} className={`form-input ${formErrors.parent2Phone ? 'error' : ''}`} placeholder="(555) 123-4567" />{formErrors.parent2Phone && <div className="error-message" id="book-parent2-phone-error" role="alert">{formErrors.parent2Phone}</div>}</div>
-                            <div className="form-group"><label htmlFor="book-parent2-email">Email <span className="optional">(optional)</span></label><input id="book-parent2-email" autoComplete="off" maxLength="200" aria-invalid={!!formErrors.parent2Email} aria-describedby={formErrors.parent2Email ? 'book-parent2-email-error' : undefined} type="email" value={formData.parent2Email} onChange={(e) => { setFormData({...formData, parent2Email: e.target.value}); setFormErrors({...formErrors, parent2Email: null}); }} className={`form-input ${formErrors.parent2Email ? 'error' : ''}`} placeholder="example@email.com" />{formErrors.parent2Email && <div className="error-message" id="book-parent2-email-error" role="alert">{formErrors.parent2Email}</div>}</div>
-                            <button type="button" className="add-adult" onClick={() => { setFormData({...formData, hasParent2: false, parent2Name: '', parent2Email: '', parent2Phone: ''}); setFormErrors({...formErrors, parent2Phone: null, parent2Email: null}); }}>Remove this person</button>
+                            <NameInputs id="book-parent2" firstRequired lastHint="(optional)" value={formData.parent2Name} error={formErrors.parent2Name} onChange={(name) => setField('parent2Name', name)} />
+                            <FormField id="book-parent2-phone" label="Phone Number" autoComplete="off" type="tel" placeholder="(555) 123-4567" value={formData.parent2Phone} error={formErrors.parent2Phone} onText={(v) => setField('parent2Phone', formatPhoneNumber(v))} />
+                            <FormField id="book-parent2-email" label="Email" autoComplete="off" maxLength="200" type="email" placeholder="example@email.com" value={formData.parent2Email} error={formErrors.parent2Email} onText={(v) => setField('parent2Email', v)} />
+                            <button type="button" className="add-adult" onClick={() => { setFormData({...formData, hasParent2: false, parent2Name: '', parent2Email: '', parent2Phone: ''}); setFormErrors({...formErrors, parent2Name: null, parent2Phone: null, parent2Email: null}); }}>Remove this person</button>
                         </div>}
-                        <div className="section-divider"><div className="section-title">Swimmer 1 Information</div><NameInputs id="book-swimmer1" label="Swimmer " firstRequired lastHint="(optional)" value={formData.swimmer1Name} onChange={(name) => setFormData({...formData, swimmer1Name: name})} /><div className="form-group"><label htmlFor="book-birthday1">Swimmer Birthday <span className="req">*</span></label><input id="book-birthday1" required type="date" value={formData.swimmer1Birthday} onChange={(e) => setFormData({...formData, swimmer1Birthday: e.target.value})} className="form-input" />{formData.swimmer1Birthday && <div style={{fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem'}}>Age: {calculateAge(formData.swimmer1Birthday)}</div>}</div></div>
-                        {formData.lessonType === 'group' && <div className="section-divider"><div className="section-title">Swimmer 2 Information</div><NameInputs id="book-swimmer2" label="Swimmer " firstRequired lastHint="(optional)" value={formData.swimmer2Name} onChange={(name) => setFormData({...formData, swimmer2Name: name})} /><div className="form-group"><label htmlFor="book-birthday2">Swimmer Birthday <span className="req">*</span></label><input id="book-birthday2" required type="date" value={formData.swimmer2Birthday} onChange={(e) => setFormData({...formData, swimmer2Birthday: e.target.value})} className="form-input" />{formData.swimmer2Birthday && <div style={{fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem'}}>Age: {calculateAge(formData.swimmer2Birthday)}</div>}</div></div>}
+                        {(formData.lessonType === 'group' ? [1, 2] : [1]).map(n => {
+                            const name = `swimmer${n}Name`, birthday = `swimmer${n}Birthday`;
+                            return (
+                                <div key={n} className="section-divider">
+                                    <div className="section-title">Swimmer {n} Information</div>
+                                    <NameInputs id={`book-swimmer${n}`} label="Swimmer " firstRequired lastHint="(optional)" value={formData[name]} error={formErrors[name]} onChange={(v) => setField(name, v)} />
+                                    <FormField id={`book-birthday${n}`} label="Swimmer Birthday" required type="date" value={formData[birthday]} error={formErrors[birthday]} onText={(v) => setField(birthday, v)} />
+                                    {isBirthday(formData[birthday]) && <div className="field-hint">Age: {calculateAge(formData[birthday])}</div>}
+                                </div>
+                            );
+                        })}
                         <div className="section-divider"><div className="form-group">
                             <label htmlFor="book-notes">Anything Coach Conor should know? <span className="optional">(optional)</span></label>
                             <textarea id="book-notes" rows="3" maxLength="500" aria-describedby="book-notes-hint" value={formData.familyNotes} onChange={(e) => setFormData({...formData, familyNotes: e.target.value})} className="form-input" />
                             <div className="field-hint" id="book-notes-hint">Swimming experience, goals, or anything else that would help him plan the first lesson.</div>
                         </div></div>
-                        <div className="btn-row"><button onClick={handleBookClick} disabled={!formData.parentFirstName.trim() || !formData.parentLastName.trim() || !formData.email || !formData.phone || !formData.swimmer1Name || !formData.swimmer1Birthday || (formData.hasParent2 && !formData.parent2Name) || (formData.lessonType === 'group' && (!formData.swimmer2Name || !formData.swimmer2Birthday))} className="btn btn-success">Book</button><button onClick={() => { resetForm(); setSelectedTime(''); setSelectedDate(null); clearLookup(); }} className="btn btn-secondary">Cancel</button></div>
+                        {Object.values(formErrors).some(Boolean) && <p className="error-message" role="status">Please finish the fields marked in red above.</p>}
+                        <div className="btn-row"><button onClick={handleBookClick} className="btn btn-primary">Book</button><button onClick={() => { resetForm(); setSelectedTime(''); setSelectedDate(null); clearLookup(); }} className="btn btn-secondary">Cancel</button></div>
                     </div>
                     );
                 })()}
 
                 {showConfirmModal && (
-                    <Dialog label="Confirm booking" onEscape={() => { if (!isSaving) setShowConfirmModal(false); }}><h4>Confirm Booking</h4><p style={{marginBottom: '1rem', color: '#64748b'}}>Please review the information below before confirming.</p>
+                    <Dialog label="Confirm booking" onEscape={() => { if (!isSaving) setShowConfirmModal(false); }}><h4>Confirm Booking</h4><p style={{marginBottom: '1rem', color: 'var(--muted)'}}>Please review the information below before confirming.</p>
                         <div className="confirm-details">
-                            {selectedPool && pools && pools.find(p => p.id === selectedPool) && (() => { const pool = pools.find(p => p.id === selectedPool); return <div className="confirm-row"><span className="confirm-label">Pool</span><span className="confirm-value">{pool.name}{pool.address && <><br/><span style={{fontSize: '0.8em', color: '#64748b'}}>{pool.address}</span></>}</span></div>; })()}
+                            {selectedPool && pools && pools.find(p => p.id === selectedPool) && (() => { const pool = pools.find(p => p.id === selectedPool); return <div className="confirm-row"><span className="confirm-label">Pool</span><span className="confirm-value">{pool.name}{pool.address && <><br/><span style={{fontSize: '0.8em', color: 'var(--muted)'}}>{pool.address}</span></>}</span></div>; })()}
                             <div className="confirm-row"><span className="confirm-label">Booking Type</span><span className="confirm-value">{bookingType === 'weekly' ? `Weekly (${weeklyCount} lessons)` : 'Single Lesson'}</span></div>
                             <div className="confirm-row"><span className="confirm-label">Start Date</span><span className="confirm-value">{startDateStr}</span></div>
                             {bookingType === 'weekly' && lastLessonDate && <div className="confirm-row"><span className="confirm-label">End Date</span><span className="confirm-value">{endDateStr}</span></div>}
                             <div className="confirm-row"><span className="confirm-label">Time</span><span className="confirm-value">{selectedTime}</span></div>
-                            <div className="confirm-row"><span className="confirm-label">Lesson Type</span><span className="confirm-value">{formData.lessonType === 'private' ? 'Private ($40)' : 'Group ($70)'}</span></div>
+                            <div className="confirm-row"><span className="confirm-label">Lesson Type</span><span className="confirm-value">{formData.lessonType === 'private' ? 'Private (1 swimmer)' : 'Group (2 swimmers)'}</span></div>
+                            <div className="confirm-row"><span className="confirm-label">Price</span><span className="confirm-value">{priceOf(bookingType === 'weekly' ? weeklyCount : 1, price)}</span></div>
                             <div className="confirm-row"><span className="confirm-label">Parent</span><span className="confirm-value">{parentFullName}</span></div>
                             <div className="confirm-row"><span className="confirm-label">Swimmer(s)</span><span className="confirm-value">{formData.swimmer1Name} (Age: {calculateAge(formData.swimmer1Birthday)}){formData.swimmer2Name && <><br/>{formData.swimmer2Name} (Age: {calculateAge(formData.swimmer2Birthday)})</>}</span></div>
                             <div className="confirm-row"><span className="confirm-label">Contact</span><span className="confirm-value">{formData.email}<br/>{formData.phone}</span></div>
                             {formData.hasParent2 && <div className="confirm-row"><span className="confirm-label">Other Adult</span><span className="confirm-value" style={{whiteSpace: 'pre-line'}}>{secondAdultText(formData)}</span></div>}
                             {formData.familyNotes.trim() && <div className="confirm-row"><span className="confirm-label">Note</span><span className="confirm-value" style={{whiteSpace: 'pre-line', overflowWrap: 'anywhere'}}>{formData.familyNotes.trim()}</span></div>}
                         </div>
-                        <div className="btn-row"><button onClick={confirmBooking} disabled={isSaving} className="btn btn-success">{isSaving ? 'Saving…' : 'Confirm Booking'}</button><button onClick={() => setShowConfirmModal(false)} disabled={isSaving} className="btn btn-secondary">Go Back</button></div>
+                        <div className="btn-row"><button onClick={confirmBooking} disabled={isSaving} className="btn btn-primary">{isSaving ? 'Saving…' : 'Confirm Booking'}</button><button onClick={() => setShowConfirmModal(false)} disabled={isSaving} className="btn btn-secondary">Go Back</button></div>
                     </Dialog>
                 )}
 
                 {showSuccessModal && bookedDatesForCalendar.length > 0 && (
                     <Dialog label="Your lessons are booked" style={{textAlign: 'center'}} onEscape={() => { setShowSuccessModal(false); setBookedDatesForCalendar([]); }}>
-                        <div style={{width: '60px', height: '60px', background: '#d1fae5', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem'}}>
+                        <div style={{width: '60px', height: '60px', background: 'var(--green-light)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem'}}>
                             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="3"><path d="M20 6L9 17l-5-5"/></svg>
                         </div>
-                        <h4 style={{color: '#059669'}}>Your lessons are booked!</h4>
-                        <p style={{color: '#475569', marginBottom: '1.5rem', lineHeight: 1.5, textAlign: 'left'}}>{emailFailed ? 'Your lessons are saved, but we could not send the confirmation email. Please save the dates below, or reach out to ' : 'An email has been sent confirming all the details of your upcoming lessons. If you do not see it, check your spam folder. Otherwise, reach out to '}<a href="mailto:coach.conor.mulligan@gmail.com" style={{color: '#1e40af', fontWeight: 600}}>Coach Conor</a>{emailFailed ? ' for a new confirmation.' : ' to confirm your lessons have been scheduled, or if any changes need to be made.'}</p>
+                        <h4 style={{color: 'var(--green)'}}>Your lessons are booked!</h4>
+                        <p style={{color: 'var(--text)', marginBottom: '1.5rem', lineHeight: 1.5, textAlign: 'left'}}>{emailFailed ? 'Your lessons are saved, but we could not send the confirmation email. Please save the dates below, or reach out to ' : 'An email has been sent confirming all the details of your upcoming lessons. If you do not see it, check your spam folder. Otherwise, reach out to '}<a href="mailto:coach.conor.mulligan@gmail.com" style={{color: 'var(--navy)', fontWeight: 600}}>Coach Conor</a>{emailFailed ? ' for a new confirmation.' : ' to confirm your lessons have been scheduled, or if any changes need to be made.'}</p>
                         
-                        <div style={{background: '#f1f5f9', padding: '1rem', borderRadius: '10px', marginBottom: '1.5rem'}}>
+                        <div style={{background: 'var(--surface-strong)', padding: '1rem', borderRadius: 'var(--radius)', marginBottom: '1.5rem'}}>
                             <p style={{fontWeight: 600, marginBottom: '0.5rem', fontSize: '0.875rem'}}>Add to Calendar</p>
-                            <button onClick={() => downloadICSFile(bookedDatesForCalendar, bookedDatesForCalendar[0].swimmerName)} style={{padding: '0.5rem 1.5rem', background: '#6366f1', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '0.875rem', fontFamily: 'inherit'}}>Download Calendar File (.ics)</button>
-                            <p style={{fontSize: '0.75rem', color: '#64748b', marginTop: '0.5rem'}}>Includes the pool's address and a reminder the day before. Works with Apple Calendar, Google Calendar, Outlook, and more. Google Calendar may use its own reminder settings instead.</p>
+                            <button onClick={() => downloadICSFile(bookedDatesForCalendar, bookedDatesForCalendar[0].swimmerName)} className="btn btn-secondary">Add to My Calendar</button>
+                            <p style={{fontSize: '0.75rem', color: 'var(--muted)', marginTop: '0.5rem'}}>Includes the pool's address and a reminder the day before. Works with Apple Calendar, Google Calendar, Outlook, and more. Google Calendar may use its own reminder settings instead.</p>
                         </div>
                         
-                        <button onClick={() => { setShowSuccessModal(false); setBookedDatesForCalendar([]); }} className="btn btn-success" style={{width: '100%'}}>Done</button>
-                        <p style={{marginTop: '1rem', fontSize: '0.9rem'}}><a href="?lessons" style={{color: '#1e40af', fontWeight: 600}}>See or change your lessons</a></p>
+                        <button onClick={() => { setShowSuccessModal(false); setBookedDatesForCalendar([]); }} className="btn btn-primary" style={{width: '100%'}}>Done</button>
+                        <p style={{marginTop: '1rem', fontSize: '0.9rem'}}><a href="?lessons" style={{color: 'var(--navy)', fontWeight: 600}}>See or change your lessons</a></p>
                     </Dialog>
                 )}
 
                 {reschedulingConflict && (
-                    <div className="reschedule-panel">
+                    <div className="reschedule-panel" tabIndex={-1} ref={stepRef}>
+                        {bookingError && <div className="booking-error" role="alert" ref={errorRef}>{bookingError}</div>}
                         <h4>Scheduling Conflict</h4>
-                        <p style={{fontSize: '0.875rem', color: '#9a3412', marginBottom: '0.75rem'}}><strong>Lesson for:</strong> {pending.lessonInfo.swimmer1Name}{pending.lessonInfo.swimmer2Name && ` & ${pending.lessonInfo.swimmer2Name}`}</p>
+                        <p style={{fontSize: '0.875rem', color: 'var(--amber)', marginBottom: '0.75rem'}}><strong>Lesson for:</strong> {pending.lessonInfo.swimmer1Name}{pending.lessonInfo.swimmer2Name && ` & ${pending.lessonInfo.swimmer2Name}`}</p>
 
-                        <p style={{fontSize: '0.95rem', color: '#7c2d12', marginBottom: '0.5rem'}}>
+                        <p style={{fontSize: '0.95rem', color: 'var(--amber)', marginBottom: '0.5rem'}}>
                             <strong>{reschedulingConflict.date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}{` at ${(reschedulingConflict.time || pending.lessonInfo.time).toLowerCase().replace(' ', '')}`} is unavailable.</strong>
                         </p>
-                        <p style={{fontSize: '0.875rem', color: '#64748b', marginBottom: '0.25rem'}}>The next available day and time has been preselected for you. You may keep this time, select a different date/time above, or skip this conflict.</p>
-                        <p style={{fontSize: '0.875rem', color: '#64748b'}}>Green highlighted days are in the same week as the conflict.</p>
+                        <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '0.25rem'}}>The next available day and time has been preselected for you. You may keep this time, <button type="button" className="link-btn" onClick={() => slideTo(calendarRef.current)}>pick a different day</button>, or skip this conflict.</p>
+                        <p style={{fontSize: '0.875rem', color: 'var(--muted)'}}>Green highlighted days are in the same week as the conflict.</p>
                         
                         {selectedDate && (
                             <>
@@ -896,21 +1015,19 @@
                                 {getAvailableTimes(selectedDate).length > 0 ? (
                                     <>
                                         <div className="form-group" style={{marginTop: '1rem'}}>
-                                            <label htmlFor="reschedule-time">Time:</label>
-                                            <select id="reschedule-time" value={selectedTime} onChange={(e) => setSelectedTime(e.target.value)} className="form-select">
-                                                {getAvailableTimes(selectedDate).map(t => <option key={t} value={t}>{t}</option>)}
-                                            </select>
+                                            <div className="group-label" id="reschedule-time">Choose a time</div>
+                                            <TimeButtons labelId="reschedule-time" times={getAvailableTimes(selectedDate)} value={selectedTime} onChange={setSelectedTime} />
                                         </div>
                                         <div className="btn-row">
-                                            <button onClick={useNewTime} disabled={!selectedTime} className="btn btn-success">Use This Time</button>
+                                            <button onClick={useNewTime} disabled={!selectedTime} className="btn btn-primary">Use This Time</button>
                                             <button onClick={skipConflict} className="btn btn-secondary">Skip</button>
                                         </div>
                                     </>
-                                ) : <p style={{color: '#dc2626', fontWeight: 600}}>All slots booked for this day. Select another date.</p>}
+                                ) : <p style={{color: 'var(--red)', fontWeight: 600}}>All slots booked for this day. Select another date.</p>}
                             </>
                         )}
                         {!selectedDate && <button onClick={skipConflict} className="btn btn-secondary" style={{marginTop: '1rem'}}>Skip This Conflict</button>}
-                        <p style={{fontSize: '0.75rem', color: '#9a3412', marginTop: '1rem'}}>Conflict {currentConflictIndex + 1} of {conflictDates.length}. Nothing is booked until the last step.</p>
+                        <p style={{fontSize: '0.75rem', color: 'var(--amber)', marginTop: '1rem'}}>Conflict {currentConflictIndex + 1} of {conflictDates.length}. Nothing is booked until the last step.</p>
                     </div>
                 )}
 
@@ -918,9 +1035,9 @@
                     <Dialog label="Multiple lessons on the same day">
                             <h4 className="warning">Multiple Lessons on Same Day</h4>
                             <p>You already have a lesson rescheduled for this day at <strong>{sameDayExistingTime}</strong>.</p>
-                            <p style={{marginTop: '1rem', color: '#64748b'}}>Are you sure you want to schedule another lesson on the same day?</p>
+                            <p style={{marginTop: '1rem', color: 'var(--muted)'}}>Are you sure you want to schedule another lesson on the same day?</p>
                             <div className="btn-row">
-                                <button onClick={() => { setShowSameDayWarning(false); }} className="btn btn-primary">Yes, Continue</button>
+                                <button onClick={() => { setShowSameDayWarning(false); slideToStep(); }} className="btn btn-primary">Yes, Continue</button>
                                 <button onClick={() => { setShowSameDayWarning(false); setSelectedDate(null); setSelectedTime(''); }} className="btn btn-secondary">Choose Different Day</button>
                             </div>
                     </Dialog>
@@ -936,7 +1053,8 @@
                         <p><strong>Nothing is booked yet.</strong> Please check the dates below, then book.</p>
                         {bookingError && <div className="booking-error" role="alert" style={{margin: '1rem 0 0'}}>{bookingError}</div>}
                         <div className="conflict-list review-list">{pendingSlots.map(d => <div key={`${slotKey(d)}-${d.time}`} className="conflict-date">{new Date(d.year, d.month, d.day).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })} at {d.time}{d.isNew && <strong> (new time)</strong>}</div>)}</div>
-                        <div className="btn-row"><button onClick={bookPending} disabled={isSaving} className="btn btn-success">{isSaving ? 'Saving…' : pendingSlots.length === 1 ? 'Book This Lesson' : `Book These ${pendingSlots.length} Lessons`}</button><button onClick={startOver} disabled={isSaving} className="btn btn-secondary">Start Over</button></div>
+                        <p><strong>Price:</strong> {priceOf(pendingSlots.length, pending.lessonInfo.price)}</p>
+                        <div className="btn-row"><button onClick={bookPending} disabled={isSaving} className="btn btn-primary">{isSaving ? 'Saving…' : pendingSlots.length === 1 ? 'Book This Lesson' : `Book These ${pendingSlots.length} Lessons`}</button><button onClick={startOver} disabled={isSaving} className="btn btn-secondary">Start Over</button></div>
                     </Dialog>
                 )}
 

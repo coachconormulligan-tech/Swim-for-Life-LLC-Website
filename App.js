@@ -1,6 +1,6 @@
     const App = () => {
         const [isLoading, setIsLoading] = useState(true);
-        const [showCalendar, setShowCalendar] = useState(false);
+        const [showCalendar, setShowCalendar] = useState(() => !!BookingDraft.load()); // open if a booking was in progress
         const [showAdmin, setShowAdmin] = useState(false);
         // Admin access: `adminRequested` is set by visiting ?admin, `authUser` is whoever is
         // signed in with Google (undefined until Firebase reports the auth state). The
@@ -258,7 +258,7 @@
         const familySchedule = React.useMemo(() => scheduleOf(shownFamilies), [familyDocs, shownFamilies]);
         // Only this family's own bookings, for filling in the booking form with its details.
         const ownSchedule = React.useMemo(() => scheduleOf(familyIds), [familyDocs, familyIds]);
-        const forgetFamily = () => { SwimBookings.forgetFamilies(); setFamilyIds([]); };
+        const forgetFamily = () => { SwimBookings.forgetFamilies(); BookingDraft.clear(); setFamilyIds([]); };
 
         // Payment status, student notes and the student list are private: only load them
         // once the admin is signed in, so visitors' browsers never request them.
@@ -781,21 +781,21 @@
         const toggleBlockedWeekday = (dayIndex) => {
             // Get all dates within the window that fall on this weekday
             if (!dateWindowStart || !dateWindowEnd) return;
-            
+
             const start = parseLocalDate(dateWindowStart);
             const end = parseLocalDate(dateWindowEnd);
             const datesOnWeekday = [];
-            
+
             for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
                 if (d.getDay() === dayIndex) {
                     const dateKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
                     datesOnWeekday.push(dateKey);
                 }
             }
-            
+
             // Check if any of these dates are already blocked
             const anyBlocked = datesOnWeekday.some(dk => blockedDates.has(dk));
-            
+
             // Check for lessons on these dates if we're about to block
             if (!anyBlocked) {
                 const lessonsOnWeekday = [];
@@ -807,7 +807,7 @@
                         }
                     });
                 });
-                
+
                 if (lessonsOnWeekday.length > 0) {
                     setEmailCancellation(true);
                     setCancelTarget({ type: 'weekday', dayIndex, lessons: lessonsOnWeekday, datesToBlock: datesOnWeekday });
@@ -815,7 +815,7 @@
                     return;
                 }
             }
-            
+
             // Toggle all dates on this weekday
             const newBlocked = new Set(blockedDates);
             if (anyBlocked) {
@@ -895,12 +895,12 @@
 
         const saveEditedLesson = () => {
             if (!editingLesson) return;
-            
+
             const oldDateKey = editingLesson.dateKey;
             const oldTime = editingLesson.time;
             const newDateKey = editLessonData.newDateKey;
             const newTime = editLessonData.time;
-            
+
             // Create updated lesson object
             const updatedLesson = {
                 ...editingLesson,
@@ -920,9 +920,9 @@
             delete updatedLesson.dateKey;
             delete updatedLesson.isCancelled;
             delete updatedLesson.movedFrom; // only marks moves made by the family
-            
+
             let newBookedLessons = { ...bookedLessons };
-            
+
             // If date/time changed, we need to move the lesson
             if (oldDateKey !== newDateKey || oldTime !== newTime) {
                 // Remove from old location
@@ -943,11 +943,11 @@
                 ];
             } else {
                 // Just update in place
-                newBookedLessons[oldDateKey] = newBookedLessons[oldDateKey].map(l => 
+                newBookedLessons[oldDateKey] = newBookedLessons[oldDateKey].map(l =>
                     l.id === editingLesson.id ? updatedLesson : l
                 );
             }
-            
+
             if (!changeSchedule(newBookedLessons, withoutCancellation(`${newDateKey}-${newTime}`), { email: !!editLessonData.emailConfirmation, student: true })) return;
             setEditingLesson(null);
             setEditLessonData({});
@@ -1273,7 +1273,7 @@
         const exportToCalendar = () => {
             const lessons = getAllLessons().filter(l => !l.isCancelled);
             if (lessons.length === 0) { alert('No upcoming lessons to export.'); return; }
-            
+
             const formatICSDate = (date, timeStr) => {
                 const [time, period] = timeStr.split(' ');
                 let [hours, minutes] = time.split(':').map(Number);
@@ -1282,7 +1282,7 @@
                 const d = new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes);
                 return d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
             };
-            
+
             const formatICSEndDate = (date, timeStr) => {
                 const [time, period] = timeStr.split(' ');
                 let [hours, minutes] = time.split(':').map(Number);
@@ -1312,7 +1312,7 @@ END:VEVENT
 `;
             });
             icsContent += 'END:VCALENDAR';
-            
+
             const blob = new Blob([icsContent], { type: 'text/calendar' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -1430,10 +1430,10 @@ END:VEVENT
             Object.entries(bookedLessons).forEach(([dateKey, lessons]) => {
                 const [y, m, d] = dateKey.split('-').map(Number);
                 const lessonDate = new Date(y, m, d);
-                
+
                 lessons.forEach(lesson => {
                     const isCancelled = cancelledLessons.has(`${dateKey}-${lesson.time}`);
-                    
+
                     // Process swimmer 1
                     if (lesson.swimmer1Name) {
                         const key = lesson.swimmer1Name.toLowerCase().trim();
@@ -1453,9 +1453,9 @@ END:VEVENT
                             };
                         }
                         if (lesson.swimmer1Birthday) students[key].birthdays.add(lesson.swimmer1Birthday);
-                        
+
                         addParent(students[key], lesson, lesson.swimmer1Birthday, lessonDate);
-                        
+
                         // Track lessons
                         if (!isCancelled) {
                             const today = new Date(); today.setHours(0,0,0,0);
@@ -1463,10 +1463,10 @@ END:VEVENT
                             students[key].years.add(lessonDate.getFullYear());
                             if (lessonDate < today) students[key].completedLessons++;
                             else students[key].upcomingLessons++;
-                            
+
                             const price = lesson.lessonType === 'group' ? 35 : 40; // Split group price
                             students[key].totalSpent += price;
-                            
+
                             if (!students[key].firstLesson || lessonDate < students[key].firstLesson) {
                                 students[key].firstLesson = lessonDate;
                             }
@@ -1474,7 +1474,7 @@ END:VEVENT
                                 students[key].lastLesson = lessonDate;
                             }
                         }
-                        
+
                         students[key].lessons.push({
                             date: lessonDate,
                             dateKey,
@@ -1487,7 +1487,7 @@ END:VEVENT
                             createdAt: lesson.createdAt
                         });
                     }
-                    
+
                     // Process swimmer 2 (group lessons)
                     if (lesson.swimmer2Name) {
                         const key = lesson.swimmer2Name.toLowerCase().trim();
@@ -1507,9 +1507,9 @@ END:VEVENT
                             };
                         }
                         if (lesson.swimmer2Birthday) students[key].birthdays.add(lesson.swimmer2Birthday);
-                        
+
                         addParent(students[key], lesson, lesson.swimmer2Birthday, lessonDate);
-                        
+
                         if (!isCancelled) {
                             const today = new Date(); today.setHours(0,0,0,0);
                             students[key].totalLessons++;
@@ -1517,7 +1517,7 @@ END:VEVENT
                             if (lessonDate < today) students[key].completedLessons++;
                             else students[key].upcomingLessons++;
                             students[key].totalSpent += 35; // Split group price
-                            
+
                             if (!students[key].firstLesson || lessonDate < students[key].firstLesson) {
                                 students[key].firstLesson = lessonDate;
                             }
@@ -1525,7 +1525,7 @@ END:VEVENT
                                 students[key].lastLesson = lessonDate;
                             }
                         }
-                        
+
                         students[key].lessons.push({
                             date: lessonDate,
                             dateKey,
@@ -1540,7 +1540,7 @@ END:VEVENT
                     }
                 });
             });
-            
+
             // Add manual students that don't already appear via real lessons
             manualStudents.forEach(ms => {
                 const key = ms.name.toLowerCase().trim();
@@ -1665,7 +1665,7 @@ END:VEVENT
 
         if (isLoading || (showAdmin && scheduleState === 'loading')) {
             return (
-                <div style={{minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #0f172a 0%, #1e40af 50%, #3b82f6 100%)'}}>
+                <div style={{minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, var(--night) 0%, var(--navy) 50%, var(--blue) 100%)'}}>
                     <div style={{textAlign: 'center', color: 'white'}}>
                         <div style={{width: '50px', height: '50px', border: '4px solid rgba(255,255,255,0.3)', borderTopColor: 'white', borderRadius: '50%', animation: 'spin 1s linear infinite', margin: '0 auto 1rem'}}></div>
                         <p>Loading...</p>
@@ -1677,12 +1677,12 @@ END:VEVENT
 
         if (adminRequested && !isAdmin) {
             return (
-                <div style={{minHeight: '100vh', background: 'linear-gradient(180deg, #f8fafc 0%, #e0f2fe 100%)', padding: '2rem 1rem', display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
+                <div style={{minHeight: '100vh', background: 'linear-gradient(180deg, var(--surface) 0%, var(--blue-light) 100%)', padding: '2rem 1rem', display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
                     <div className="modal" style={{textAlign: 'center', maxWidth: '420px'}}>
                         <h4>Admin Sign-In</h4>
-                        {authUser === undefined ? <p style={{color: '#475569'}}>Checking sign-in…</p> : authUser ? (
+                        {authUser === undefined ? <p style={{color: 'var(--text)'}}>Checking sign-in…</p> : authUser ? (
                             <>
-                                <p style={{color: '#dc2626', marginBottom: '1.5rem'}}>{authUser.email} does not have admin access.</p>
+                                <p style={{color: 'var(--red)', marginBottom: '1.5rem'}}>{authUser.email} does not have admin access.</p>
                                 <div className="btn-row">
                                     <button className="btn btn-secondary" onClick={() => auth.signOut()}>Use a different account</button>
                                     <button className="btn btn-secondary" onClick={exitAdmin}>Back to site</button>
@@ -1690,8 +1690,8 @@ END:VEVENT
                             </>
                         ) : (
                             <>
-                                <p style={{color: '#475569', marginBottom: '1.5rem'}}>Sign in with the Swim for Life Google account to open the dashboard.</p>
-                                {signInError && <p style={{color: '#dc2626', marginBottom: '1rem'}}>{signInError}</p>}
+                                <p style={{color: 'var(--text)', marginBottom: '1.5rem'}}>Sign in with the Swim for Life Google account to open the dashboard.</p>
+                                {signInError && <p style={{color: 'var(--red)', marginBottom: '1rem'}}>{signInError}</p>}
                                 <div className="btn-row">
                                     <button className="btn btn-primary" onClick={handleAdminSignIn}>Sign in with Google</button>
                                     <button className="btn btn-secondary" onClick={exitAdmin}>Back to site</button>
@@ -1711,15 +1711,15 @@ END:VEVENT
             const pastOwed = pastLessons.filter(l => !l.isCancelled && !l.isPaid).reduce((sum, l) => sum + (l.price || 0), 0);
             const firstAvailable = getFirstAvailableDate();
             return (
-                <div style={{minHeight: '100vh', background: 'linear-gradient(180deg, #f8fafc 0%, #e0f2fe 100%)', padding: '2rem 1rem'}}>
+                <div style={{minHeight: '100vh', background: 'linear-gradient(180deg, var(--surface) 0%, var(--blue-light) 100%)', padding: '2rem 1rem'}}>
                     <div className="admin-panel">
                         <div className="admin-header">
                             <h2>Admin Dashboard</h2>
                             <div className="admin-btn-group">
-                                <button style={{padding: '0.75rem 1.5rem', background: '#dc2626', color: 'white', border: 'none', borderRadius: '10px', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit'}} onClick={() => setShowResetModal(true)}>Reset All Data</button>
-                                <button className="admin-close-btn" onClick={downloadBackup}>Download Backup</button>
-                                <button className="admin-close-btn" onClick={exitAdmin}>Exit Admin</button>
-                                <button className="admin-close-btn" onClick={handleAdminSignOut}>Sign Out</button>
+                                <button className="btn btn-danger-outline" onClick={() => setShowResetModal(true)}>Reset All Data</button>
+                                <button className="btn btn-secondary" onClick={downloadBackup}>Download Backup</button>
+                                <button className="btn btn-secondary" onClick={exitAdmin}>Exit Admin</button>
+                                <button className="btn btn-secondary" onClick={handleAdminSignOut}>Sign Out</button>
                             </div>
                         </div>
                         {scheduleState === 'error' && (
@@ -1752,24 +1752,24 @@ END:VEVENT
                                     <div className="stat-card"><h4>Upcoming Lessons</h4><div className="stat-value">{allLessons.filter(l => !l.isCancelled).length}</div></div>
                                     <div className="stat-card"><h4>Private Lessons</h4><div className="stat-value">{allLessons.filter(l => !l.isCancelled && l.lessonType === 'private').length}</div></div>
                                     <div className="stat-card"><h4>Group Lessons</h4><div className="stat-value">{allLessons.filter(l => !l.isCancelled && l.lessonType === 'group').length}</div></div>
-                                    <div className="stat-card" style={{background: 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)', border: '1px solid #a7f3d0'}}><h4 style={{color: '#047857'}}>Earned So Far</h4><div className="stat-value" style={{color: '#059669'}}>${(() => {
+                                    <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--green-light) 0%, var(--green-light) 100%)', border: '1px solid var(--green-line)'}}><h4 style={{color: 'var(--green)'}}>Earned So Far</h4><div className="stat-value" style={{color: 'var(--green)'}}>${(() => {
                                         const today = new Date(); today.setHours(0, 0, 0, 0);
                                         return getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date < today).reduce((sum, l) => sum + (l.price || 0), 0);
                                     })()}</div></div>
                                     <div className="stat-card"><h4>Still to Earn</h4><div className="stat-value">${getTotalRevenue()}</div></div>
                                 </div>
                                 <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem'}}>
-                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1rem', background: 'white', borderRadius: '10px'}}>
-                                        <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.875rem', color: '#475569'}}>
+                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1rem', background: 'white', borderRadius: 'var(--radius)'}}>
+                                        <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.875rem', color: 'var(--text)'}}>
                                             <input type="checkbox" checked={hideCancelled} onChange={(e) => setHideCancelled(e.target.checked)} style={{width: '18px', height: '18px', cursor: 'pointer'}} />
                                             Hide cancelled lessons
                                         </label>
                                     </div>
-                                    <div style={{display: 'flex', gap: '0.5rem', flexWrap: 'wrap'}}>
-                                        <button onClick={exportToExcel} style={{padding: '0.5rem 1rem', background: '#059669', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 500, cursor: 'pointer', fontSize: '0.875rem', fontFamily: 'inherit'}}>Export to Excel</button>
-                                        <button onClick={exportCompletedToExcel} style={{padding: '0.5rem 1rem', background: '#7c3aed', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 500, cursor: 'pointer', fontSize: '0.875rem', fontFamily: 'inherit'}}>Export Completed Lessons ({selectedRevenueYear})</button>
-                                        <button onClick={exportToCalendar} style={{padding: '0.5rem 1rem', background: '#0ea5e9', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 500, cursor: 'pointer', fontSize: '0.875rem', fontFamily: 'inherit'}}>Export to Calendar</button>
-                                        <button onClick={printSchedule} style={{padding: '0.5rem 1rem', background: '#6366f1', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 500, cursor: 'pointer', fontSize: '0.875rem', fontFamily: 'inherit'}}>Print Schedule</button>
+                                    <div className="btn-grid">
+                                        <button className="btn btn-secondary" onClick={exportToExcel}>Export to Excel</button>
+                                        <button className="btn btn-secondary" onClick={exportCompletedToExcel}>Export Completed ({selectedRevenueYear})</button>
+                                        <button className="btn btn-secondary" onClick={exportToCalendar}>Export to Calendar</button>
+                                        <button className="btn btn-secondary" onClick={printSchedule}>Print Schedule</button>
                                     </div>
                                 </div>
                                 <table className="lessons-table">
@@ -1781,27 +1781,27 @@ END:VEVENT
                                                 <td>{lesson.time}</td>
                                                 <td style={{fontSize: '0.8rem'}}>
                                                     <div style={{fontWeight: 500}}>{getPoolName(lesson.poolId)}</div>
-                                                    {lesson.poolId && getPoolAddress(lesson.poolId) && <div style={{color: '#64748b', fontSize: '0.75rem'}}>{getPoolAddress(lesson.poolId)}</div>}
+                                                    {lesson.poolId && getPoolAddress(lesson.poolId) && <div style={{color: 'var(--muted)', fontSize: '0.75rem'}}>{getPoolAddress(lesson.poolId)}</div>}
                                                 </td>
                                                 <td>{changeNote(lesson)}{lesson.isCancelled ? <span className="lesson-type-badge cancelled">Cancelled</span> : <span className={`lesson-type-badge ${lesson.lessonType || 'private'}`}>{lesson.lessonType === 'group' ? 'Group' : 'Private'}</span>}</td>
                                                 <td>{lesson.parentName || '-'}</td>
                                                 <td>{lesson.swimmer1Name ? <>{lesson.swimmer1Name}{lesson.swimmer1Birthday ? ` (${calculateAge(lesson.swimmer1Birthday)})` : ''}{lesson.swimmer2Name && <><br/>{lesson.swimmer2Name}{lesson.swimmer2Birthday ? ` (${calculateAge(lesson.swimmer2Birthday)})` : ''}</>}</> : '-'}</td>
                                                 <td>{lesson.email || lesson.phone ? <>{lesson.email && <div>{lesson.email}</div>}{lesson.phone && <div>{lesson.phone}</div>}</> : '-'}</td>
                                                 <td>${lesson.price || 0}</td>
-                                                <td>{lesson.isCancelled ? <span style={{color: '#94a3b8'}}>—</span> : (
+                                                <td>{lesson.isCancelled ? <span style={{color: 'var(--faint)'}}>—</span> : (
                                                     lesson.isPaid ? (
-                                                        <button className="btn btn-small" style={{background: '#059669', color: 'white'}} title="Paid — click to mark unpaid" onClick={() => togglePaid(lesson.dateKey, lesson)}>✓ Paid</button>
+                                                        <button className="btn btn-small btn-paid" title="Paid — click to mark unpaid" onClick={() => togglePaid(lesson.dateKey, lesson)}>✓ Paid</button>
                                                     ) : (
-                                                        <button className="btn btn-small" style={{background: '#fff', color: '#b45309', border: '1px solid #f59e0b'}} title="Not paid — click to mark paid" onClick={() => togglePaid(lesson.dateKey, lesson)}>Mark Paid</button>
+                                                        <button className="btn btn-small btn-due" title="Not paid — click to mark paid" onClick={() => togglePaid(lesson.dateKey, lesson)}>Mark Paid</button>
                                                     )
                                                 )}</td>
                                                 <td>{!lesson.isCancelled ? (
                                                     <div style={{display: 'flex', gap: '0.25rem'}}>
-                                                        <button className="btn btn-small" style={{background: '#3b82f6', color: 'white'}} onClick={() => startEditingLesson(lesson)}>Edit</button>
-                                                        <button className="btn btn-danger btn-small" onClick={() => cancelSingleLesson(lesson.dateKey, lesson)}>Cancel</button>
+                                                        <button className="btn btn-secondary btn-small" onClick={() => startEditingLesson(lesson)}>Edit</button>
+                                                        <button className="btn btn-danger-outline btn-small" onClick={() => cancelSingleLesson(lesson.dateKey, lesson)}>Cancel</button>
                                                     </div>
                                                 ) : !draft.has(lesson.id) && (
-                                                    <button className="btn btn-small" style={{background: '#059669', color: 'white'}} onClick={() => restoreLesson(lesson)}>Restore</button>
+                                                    <button className="btn btn-secondary btn-small" onClick={() => restoreLesson(lesson)}>Restore</button>
                                                 )}</td>
                                             </tr>
                                         ))}
@@ -1814,12 +1814,12 @@ END:VEVENT
                             <>
                                 <div className="admin-stats">
                                     <div className="stat-card"><h4>Past Lessons</h4><div className="stat-value">{pastLessons.filter(l => !l.isCancelled).length}</div></div>
-                                    <div className="stat-card" style={{background: 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)', border: '1px solid #a7f3d0'}}><h4 style={{color: '#047857'}}>Collected</h4><div className="stat-value" style={{color: '#059669'}}>${pastLessons.filter(l => !l.isCancelled && l.isPaid).reduce((sum, l) => sum + (l.price || 0), 0)}</div></div>
-                                    <div className="stat-card" style={{background: 'linear-gradient(135deg, #fff7ed 0%, #fed7aa 100%)', border: '1px solid #fdba74'}}><h4 style={{color: '#b45309'}}>Still Owed</h4><div className="stat-value" style={{color: '#ea580c'}}>${pastOwed}</div></div>
+                                    <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--green-light) 0%, var(--green-light) 100%)', border: '1px solid var(--green-line)'}}><h4 style={{color: 'var(--green)'}}>Collected</h4><div className="stat-value" style={{color: 'var(--green)'}}>${pastLessons.filter(l => !l.isCancelled && l.isPaid).reduce((sum, l) => sum + (l.price || 0), 0)}</div></div>
+                                    <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--amber-light) 0%, var(--amber-light) 100%)', border: '1px solid var(--amber-mid)'}}><h4 style={{color: 'var(--amber)'}}>Still Owed</h4><div className="stat-value" style={{color: 'var(--amber)'}}>${pastOwed}</div></div>
                                 </div>
                                 <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem'}}>
-                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1rem', background: 'white', borderRadius: '10px'}}>
-                                        <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.875rem', color: '#475569'}}>
+                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1rem', background: 'white', borderRadius: 'var(--radius)'}}>
+                                        <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.875rem', color: 'var(--text)'}}>
                                             <input type="checkbox" checked={hideCancelled} onChange={(e) => setHideCancelled(e.target.checked)} style={{width: '18px', height: '18px', cursor: 'pointer'}} />
                                             Hide cancelled lessons
                                         </label>
@@ -1834,24 +1834,24 @@ END:VEVENT
                                                 <td>{lesson.time}</td>
                                                 <td style={{fontSize: '0.8rem'}}>
                                                     <div style={{fontWeight: 500}}>{getPoolName(lesson.poolId)}</div>
-                                                    {lesson.poolId && getPoolAddress(lesson.poolId) && <div style={{color: '#64748b', fontSize: '0.75rem'}}>{getPoolAddress(lesson.poolId)}</div>}
+                                                    {lesson.poolId && getPoolAddress(lesson.poolId) && <div style={{color: 'var(--muted)', fontSize: '0.75rem'}}>{getPoolAddress(lesson.poolId)}</div>}
                                                 </td>
                                                 <td>{changeNote(lesson)}{lesson.isCancelled ? <span className="lesson-type-badge cancelled">Cancelled</span> : <span className={`lesson-type-badge ${lesson.lessonType || 'private'}`}>{lesson.lessonType === 'group' ? 'Group' : 'Private'}</span>}</td>
                                                 <td>{lesson.parentName || '-'}</td>
                                                 <td>{lesson.swimmer1Name ? <>{lesson.swimmer1Name}{lesson.swimmer1Birthday ? ` (${calculateAge(lesson.swimmer1Birthday)})` : ''}{lesson.swimmer2Name && <><br/>{lesson.swimmer2Name}{lesson.swimmer2Birthday ? ` (${calculateAge(lesson.swimmer2Birthday)})` : ''}</>}</> : '-'}</td>
                                                 <td>{lesson.email || lesson.phone ? <>{lesson.email && <div>{lesson.email}</div>}{lesson.phone && <div>{lesson.phone}</div>}</> : '-'}</td>
                                                 <td>${lesson.price || 0}</td>
-                                                <td>{lesson.isCancelled ? <span style={{color: '#94a3b8'}}>—</span> : (
+                                                <td>{lesson.isCancelled ? <span style={{color: 'var(--faint)'}}>—</span> : (
                                                     lesson.isPaid ? (
-                                                        <button className="btn btn-small" style={{background: '#059669', color: 'white'}} title="Paid — click to mark unpaid" onClick={() => togglePaid(lesson.dateKey, lesson)}>✓ Paid</button>
+                                                        <button className="btn btn-small btn-paid" title="Paid — click to mark unpaid" onClick={() => togglePaid(lesson.dateKey, lesson)}>✓ Paid</button>
                                                     ) : (
-                                                        <button className="btn btn-small" style={{background: '#fff', color: '#b45309', border: '1px solid #f59e0b'}} title="Not paid — click to mark paid" onClick={() => togglePaid(lesson.dateKey, lesson)}>Mark Paid</button>
+                                                        <button className="btn btn-small btn-due" title="Not paid — click to mark paid" onClick={() => togglePaid(lesson.dateKey, lesson)}>Mark Paid</button>
                                                     )
                                                 )}</td>
                                                 <td>{lesson.isCancelled ? (
-                                                    <button className="btn btn-small" style={{background: '#059669', color: 'white'}} onClick={() => restoreLesson(lesson)}>Restore</button>
+                                                    <button className="btn btn-secondary btn-small" onClick={() => restoreLesson(lesson)}>Restore</button>
                                                 ) : (
-                                                    <button className="btn btn-small" style={{background: '#3b82f6', color: 'white'}} onClick={() => startEditingLesson(lesson)}>Edit</button>
+                                                    <button className="btn btn-secondary btn-small" onClick={() => startEditingLesson(lesson)}>Edit</button>
                                                 )}</td>
                                             </tr>
                                         ))}
@@ -1864,30 +1864,30 @@ END:VEVENT
                             <>
                                 <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem'}}>
                                     <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem'}}>
-                                        <button onClick={() => navigateWeek(-1)} style={{padding: '0.5rem 1rem', background: '#e2e8f0', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 500}}>← Previous</button>
-                                        <button onClick={() => {
+                                        <button className="btn btn-secondary btn-small" onClick={() => navigateWeek(-1)}>← Previous</button>
+                                        <button className="btn btn-secondary btn-small" onClick={() => {
                                             const today = new Date();
                                             const dayOfWeek = today.getDay();
                                             const sunday = new Date(today);
                                             sunday.setDate(today.getDate() - dayOfWeek);
                                             sunday.setHours(0, 0, 0, 0);
                                             setAdminWeekStart(sunday);
-                                        }} style={{padding: '0.5rem 1rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 500}}>Today</button>
-                                        <button onClick={() => navigateWeek(1)} style={{padding: '0.5rem 1rem', background: '#e2e8f0', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 500}}>Next →</button>
+                                        }}>Today</button>
+                                        <button className="btn btn-secondary btn-small" onClick={() => navigateWeek(1)}>Next →</button>
                                     </div>
-                                    <h3 style={{margin: 0, color: '#1e40af'}}>
+                                    <h3 style={{margin: 0, color: 'var(--navy)'}}>
                                         {adminWeekStart.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })} - {new Date(adminWeekStart.getTime() + 6 * 24 * 60 * 60 * 1000).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
                                     </h3>
                                 </div>
-                                
-                                <div style={{background: 'white', borderRadius: '12px', overflow: 'hidden', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
-                                    <div style={{display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', borderBottom: '2px solid #e2e8f0'}}>
+
+                                <div style={{background: 'white', borderRadius: 'var(--radius-card)', overflow: 'hidden', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                    <div style={{display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', borderBottom: '2px solid var(--line)'}}>
                                         {getWeekDays(adminWeekStart).map((day, i) => {
                                             const isToday = day.toDateString() === new Date().toDateString();
                                             return (
-                                                <div key={i} style={{padding: '1rem 0.5rem', textAlign: 'center', background: isToday ? '#dbeafe' : '#f8fafc', borderRight: i < 6 ? '1px solid #e2e8f0' : 'none'}}>
-                                                    <div style={{fontWeight: 600, color: isToday ? '#1e40af' : '#64748b', fontSize: '0.75rem'}}>{DAYS[i]}</div>
-                                                    <div style={{fontWeight: 700, color: isToday ? '#1e40af' : '#1e293b', fontSize: '1.25rem'}}>{day.getDate()}</div>
+                                                <div key={i} style={{padding: '1rem 0.5rem', textAlign: 'center', background: isToday ? 'var(--blue-light)' : 'var(--surface)', borderRight: i < 6 ? '1px solid var(--line)' : 'none'}}>
+                                                    <div style={{fontWeight: 600, color: isToday ? 'var(--navy)' : 'var(--muted)', fontSize: '0.75rem'}}>{DAYS[i]}</div>
+                                                    <div style={{fontWeight: 700, color: isToday ? 'var(--navy)' : 'var(--ink)', fontSize: '1.25rem'}}>{day.getDate()}</div>
                                                 </div>
                                             );
                                         })}
@@ -1901,33 +1901,33 @@ END:VEVENT
                                             const dayMidnight = new Date(day); dayMidnight.setHours(0, 0, 0, 0);
                                             const isPast = dayMidnight < todayMidnight;
                                             return (
-                                                <div key={i} style={{padding: '0.5rem', borderRight: i < 6 ? '1px solid #e2e8f0' : 'none', background: isToday ? '#f0f9ff' : 'transparent', minHeight: '200px'}}>
+                                                <div key={i} style={{padding: '0.5rem', borderRight: i < 6 ? '1px solid var(--line)' : 'none', background: isToday ? 'var(--blue-pale)' : 'transparent', minHeight: '200px'}}>
                                                     {dayLessons.length === 0 ? (
-                                                        <div style={{color: '#94a3b8', fontSize: '0.75rem', textAlign: 'center', marginTop: '2rem'}}>No lessons</div>
+                                                        <div style={{color: 'var(--faint)', fontSize: '0.75rem', textAlign: 'center', marginTop: '2rem'}}>No lessons</div>
                                                     ) : (
                                                         dayLessons.sort((a, b) => compareTimes(a.time, b.time)).map((lesson, j) => (
                                                             <div key={j} style={{
-                                                                background: isPast ? '#f1f5f9' : (lesson.lessonType === 'group' ? '#fef3c7' : '#dbeafe'),
-                                                                border: `1px solid ${isPast ? '#cbd5e1' : (lesson.lessonType === 'group' ? '#f59e0b' : '#3b82f6')}`,
-                                                                borderRadius: '6px',
+                                                                background: isPast ? 'var(--surface-strong)' : (lesson.lessonType === 'group' ? 'var(--amber-light)' : 'var(--blue-light)'),
+                                                                border: `1px solid ${isPast ? 'var(--line-strong)' : (lesson.lessonType === 'group' ? 'var(--amber-mid)' : 'var(--blue)')}`,
+                                                                borderRadius: 'var(--radius)',
                                                                 padding: '0.5rem',
                                                                 marginBottom: '0.5rem',
                                                                 fontSize: '0.75rem',
                                                                 opacity: isPast ? 0.6 : 1
                                                             }}>
-                                                                <div style={{fontWeight: 600, color: isPast ? '#64748b' : (lesson.lessonType === 'group' ? '#92400e' : '#1e40af')}}>{lesson.time}</div>
-                                                                <div style={{color: isPast ? '#64748b' : '#475569', marginTop: '0.25rem'}}>{lesson.swimmer1Name}{lesson.swimmer2Name && `, ${lesson.swimmer2Name}`}</div>
-                                                                <div style={{color: '#64748b', fontSize: '0.675rem', marginTop: '0.25rem'}}>{lesson.lessonType === 'group' ? 'Group' : 'Private'} • ${lesson.price}</div>
-                                                                {lesson.poolId && <div style={{color: isPast ? '#94a3b8' : '#3b82f6', fontSize: '0.65rem', marginTop: '0.25rem', fontWeight: 500}}>{getPoolName(lesson.poolId)}</div>}
+                                                                <div style={{fontWeight: 600, color: isPast ? 'var(--muted)' : (lesson.lessonType === 'group' ? 'var(--amber)' : 'var(--navy)')}}>{lesson.time}</div>
+                                                                <div style={{color: isPast ? 'var(--muted)' : 'var(--text)', marginTop: '0.25rem'}}>{lesson.swimmer1Name}{lesson.swimmer2Name && `, ${lesson.swimmer2Name}`}</div>
+                                                                <div style={{color: 'var(--muted)', fontSize: '0.675rem', marginTop: '0.25rem'}}>{lesson.lessonType === 'group' ? 'Group' : 'Private'} • ${lesson.price}</div>
+                                                                {lesson.poolId && <div style={{color: isPast ? 'var(--faint)' : 'var(--blue)', fontSize: '0.65rem', marginTop: '0.25rem', fontWeight: 500}}>{getPoolName(lesson.poolId)}</div>}
                                                                 <div style={{marginTop: '0.25rem'}}>
                                                                     <button onClick={() => togglePaid(lesson.dateKey, lesson)} title={lesson.isPaid ? 'Paid — click to mark unpaid' : 'Not paid — click to mark paid'} style={{
                                                                         cursor: 'pointer', fontSize: '0.65rem', fontWeight: 700, borderRadius: '4px', padding: '0.1rem 0.35rem', fontFamily: 'inherit',
-                                                                        background: lesson.isPaid ? '#059669' : '#fff',
-                                                                        color: lesson.isPaid ? '#fff' : '#b45309',
-                                                                        border: `1px solid ${lesson.isPaid ? '#059669' : '#f59e0b'}`
+                                                                        background: lesson.isPaid ? 'var(--green)' : '#fff',
+                                                                        color: lesson.isPaid ? '#fff' : 'var(--amber)',
+                                                                        border: `1px solid ${lesson.isPaid ? 'var(--green)' : 'var(--amber-mid)'}`
                                                                     }}>{lesson.isPaid ? '✓ Paid' : 'Unpaid'}</button>
                                                                 </div>
-                                                                {isPast && <div style={{color: '#64748b', fontSize: '0.65rem', marginTop: '0.25rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em'}}>✓ Completed</div>}
+                                                                {isPast && <div style={{color: 'var(--muted)', fontSize: '0.65rem', marginTop: '0.25rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em'}}>✓ Completed</div>}
                                                             </div>
                                                         ))
                                                     )}
@@ -1936,29 +1936,29 @@ END:VEVENT
                                         })}
                                     </div>
                                 </div>
-                                
+
                                 <div style={{marginTop: '1rem', display: 'flex', gap: '1rem', justifyContent: 'center'}}>
-                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: '#64748b'}}>
-                                        <div style={{width: '16px', height: '16px', background: '#dbeafe', border: '1px solid #3b82f6', borderRadius: '4px'}}></div>
+                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: 'var(--muted)'}}>
+                                        <div style={{width: '16px', height: '16px', background: 'var(--blue-light)', border: '1px solid var(--blue)', borderRadius: '4px'}}></div>
                                         Private Lesson
                                     </div>
-                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: '#64748b'}}>
-                                        <div style={{width: '16px', height: '16px', background: '#fef3c7', border: '1px solid #f59e0b', borderRadius: '4px'}}></div>
+                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: 'var(--muted)'}}>
+                                        <div style={{width: '16px', height: '16px', background: 'var(--amber-light)', border: '1px solid var(--amber-mid)', borderRadius: '4px'}}></div>
                                         Group Lesson
                                     </div>
                                 </div>
                             </>
                         )}
-                        
+
                         {adminTab === 'revenue' && (
                             <>
                                 {/* Year selector */}
-                                <div style={{display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem', padding: '1rem 1.25rem', background: 'white', borderRadius: '12px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
-                                    <span style={{fontWeight: 600, color: '#475569', fontSize: '0.9rem'}}>Tax Year:</span>
-                                    <select value={selectedRevenueYear} onChange={e => setSelectedRevenueYear(Number(e.target.value))} style={{padding: '0.5rem 1rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontFamily: 'inherit', fontWeight: 600, color: '#1e40af', fontSize: '1rem', cursor: 'pointer', background: '#f8fafc'}}>
+                                <div style={{display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem', padding: '1rem 1.25rem', background: 'white', borderRadius: 'var(--radius-card)', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                    <span style={{fontWeight: 600, color: 'var(--text)', fontSize: '0.9rem'}}>Tax Year:</span>
+                                    <select value={selectedRevenueYear} onChange={e => setSelectedRevenueYear(Number(e.target.value))} style={{padding: '0.5rem 1rem', borderRadius: 'var(--radius)', border: '1px solid var(--line-strong)', fontFamily: 'inherit', fontWeight: 600, color: 'var(--navy)', fontSize: '1rem', cursor: 'pointer', background: 'var(--surface)'}}>
                                         {getAvailableRevenueYears().map(y => <option key={y} value={y}>{y}{y === new Date().getFullYear() ? ' (Current)' : ''}</option>)}
                                     </select>
-                                    <span style={{fontSize: '0.85rem', color: '#64748b'}}>
+                                    <span style={{fontSize: '0.85rem', color: 'var(--muted)'}}>
                                         {selectedRevenueYear === new Date().getFullYear() ? `Jan 1 – Today (Year-to-Date)` : `Jan 1 – Dec 31, ${selectedRevenueYear} (Full Year)`}
                                     </span>
                                 </div>
@@ -1976,9 +1976,9 @@ END:VEVENT
                                     const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
                                     return (
                                         <div className="admin-stats">
-                                            <div className="stat-card" style={{background: 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)', border: '1px solid #a7f3d0'}}>
-                                                <h4 style={{color: '#047857'}}>{isCurrentYear ? 'Year-to-Date Earned' : `Total Earned (${selectedRevenueYear})`}</h4>
-                                                <div className="stat-value" style={{color: '#059669'}}>${yearRevenue}</div>
+                                            <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--green-light) 0%, var(--green-light) 100%)', border: '1px solid var(--green-line)'}}>
+                                                <h4 style={{color: 'var(--green)'}}>{isCurrentYear ? 'Year-to-Date Earned' : `Total Earned (${selectedRevenueYear})`}</h4>
+                                                <div className="stat-value" style={{color: 'var(--green)'}}>${yearRevenue}</div>
                                             </div>
                                             <div className="stat-card"><h4>Lessons ({selectedRevenueYear})</h4><div className="stat-value">{yearLessons.length}</div></div>
                                             {isCurrentYear && (
@@ -2000,10 +2000,10 @@ END:VEVENT
                                     );
                                 })()}
 
-                                <div style={{background: 'white', borderRadius: '12px', padding: '1.5rem', marginBottom: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
-                                    <h4 style={{margin: '0 0 1rem 0', color: '#1e40af'}}>Weekly Revenue — {selectedRevenueYear}</h4>
+                                <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', marginBottom: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                    <h4 style={{margin: '0 0 1rem 0', color: 'var(--navy)'}}>Weekly Revenue — {selectedRevenueYear}</h4>
                                     {getRevenueByWeek(selectedRevenueYear).length === 0 ? (
-                                        <p style={{color: '#64748b', textAlign: 'center', padding: '2rem'}}>No revenue data for {selectedRevenueYear}</p>
+                                        <p style={{color: 'var(--muted)', textAlign: 'center', padding: '2rem'}}>No revenue data for {selectedRevenueYear}</p>
                                     ) : (
                                         <div style={{display: 'flex', alignItems: 'flex-end', gap: '0.5rem', height: '200px', padding: '0 0.5rem', overflowX: 'auto'}}>
                                             {(() => {
@@ -2011,16 +2011,16 @@ END:VEVENT
                                                 const maxRevenue = Math.max(...data.map(d => d.revenue), 1);
                                                 return data.map((week, i) => (
                                                     <div key={i} style={{flex: '0 0 auto', minWidth: '50px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem'}}>
-                                                        <div style={{fontSize: '0.75rem', fontWeight: 600, color: '#059669'}}>${week.revenue}</div>
+                                                        <div style={{fontSize: '0.75rem', fontWeight: 600, color: 'var(--green)'}}>${week.revenue}</div>
                                                         <div style={{
                                                             width: '40px',
                                                             height: `${(week.revenue / maxRevenue) * 150}px`,
-                                                            background: 'linear-gradient(180deg, #3b82f6 0%, #1e40af 100%)',
+                                                            background: 'linear-gradient(180deg, var(--blue) 0%, var(--navy) 100%)',
                                                             borderRadius: '6px 6px 0 0',
                                                             minHeight: '4px',
                                                             transition: 'height 0.3s ease'
                                                         }}></div>
-                                                        <div style={{fontSize: '0.675rem', color: '#64748b', textAlign: 'center', lineHeight: 1.2}}>
+                                                        <div style={{fontSize: '0.675rem', color: 'var(--muted)', textAlign: 'center', lineHeight: 1.2}}>
                                                             {week.weekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                                         </div>
                                                     </div>
@@ -2030,10 +2030,10 @@ END:VEVENT
                                     )}
                                 </div>
 
-                                <div style={{background: 'white', borderRadius: '12px', padding: '1.5rem', marginBottom: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
-                                    <h4 style={{margin: '0 0 1rem 0', color: '#1e40af'}}>Monthly Revenue — {selectedRevenueYear}</h4>
+                                <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', marginBottom: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                    <h4 style={{margin: '0 0 1rem 0', color: 'var(--navy)'}}>Monthly Revenue — {selectedRevenueYear}</h4>
                                     {getRevenueByMonth(selectedRevenueYear).length === 0 ? (
-                                        <p style={{color: '#64748b', textAlign: 'center', padding: '2rem'}}>No revenue data for {selectedRevenueYear}</p>
+                                        <p style={{color: 'var(--muted)', textAlign: 'center', padding: '2rem'}}>No revenue data for {selectedRevenueYear}</p>
                                     ) : (
                                         <div style={{display: 'flex', alignItems: 'flex-end', gap: '1rem', height: '200px', padding: '0 0.5rem'}}>
                                             {(() => {
@@ -2041,17 +2041,17 @@ END:VEVENT
                                                 const maxRevenue = Math.max(...data.map(d => d.revenue), 1);
                                                 return data.map((month, i) => (
                                                     <div key={i} style={{flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem'}}>
-                                                        <div style={{fontSize: '0.875rem', fontWeight: 600, color: '#059669'}}>${month.revenue}</div>
-                                                        <div style={{fontSize: '0.75rem', color: '#64748b'}}>{month.lessons} lessons</div>
+                                                        <div style={{fontSize: '0.875rem', fontWeight: 600, color: 'var(--green)'}}>${month.revenue}</div>
+                                                        <div style={{fontSize: '0.75rem', color: 'var(--muted)'}}>{month.lessons} lessons</div>
                                                         <div style={{
                                                             width: '100%',
                                                             height: `${(month.revenue / maxRevenue) * 120}px`,
-                                                            background: 'linear-gradient(180deg, #10b981 0%, #059669 100%)',
+                                                            background: 'linear-gradient(180deg, var(--green) 0%, var(--green) 100%)',
                                                             borderRadius: '6px 6px 0 0',
                                                             minHeight: '4px',
                                                             transition: 'height 0.3s ease'
                                                         }}></div>
-                                                        <div style={{fontSize: '0.75rem', color: '#475569', fontWeight: 500}}>
+                                                        <div style={{fontSize: '0.75rem', color: 'var(--text)', fontWeight: 500}}>
                                                             {month.monthStart.toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
                                                         </div>
                                                     </div>
@@ -2060,10 +2060,10 @@ END:VEVENT
                                         </div>
                                     )}
                                 </div>
-                                
+
                                 <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem'}}>
-                                    <div style={{background: 'white', borderRadius: '12px', padding: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
-                                        <h4 style={{margin: '0 0 1rem 0', color: '#1e40af'}}>Revenue by Type — {selectedRevenueYear}</h4>
+                                    <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                        <h4 style={{margin: '0 0 1rem 0', color: 'var(--navy)'}}>Revenue by Type — {selectedRevenueYear}</h4>
                                         {(() => {
                                             const today = new Date(); today.setHours(0,0,0,0);
                                             const currentYear = new Date().getFullYear();
@@ -2077,29 +2077,29 @@ END:VEVENT
                                                 <>
                                                     <div style={{marginBottom: '1rem'}}>
                                                         <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem'}}>
-                                                            <span style={{fontSize: '0.875rem', color: '#475569'}}>Private Lessons</span>
-                                                            <span style={{fontSize: '0.875rem', fontWeight: 600, color: '#1e40af'}}>${privateRev}</span>
+                                                            <span style={{fontSize: '0.875rem', color: 'var(--text)'}}>Private Lessons</span>
+                                                            <span style={{fontSize: '0.875rem', fontWeight: 600, color: 'var(--navy)'}}>${privateRev}</span>
                                                         </div>
-                                                        <div style={{height: '8px', background: '#e2e8f0', borderRadius: '4px', overflow: 'hidden'}}>
-                                                            <div style={{height: '100%', width: `${(privateRev / total) * 100}%`, background: '#3b82f6', borderRadius: '4px'}}></div>
+                                                        <div style={{height: '8px', background: 'var(--line)', borderRadius: '4px', overflow: 'hidden'}}>
+                                                            <div style={{height: '100%', width: `${(privateRev / total) * 100}%`, background: 'var(--blue)', borderRadius: '4px'}}></div>
                                                         </div>
                                                     </div>
                                                     <div>
                                                         <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem'}}>
-                                                            <span style={{fontSize: '0.875rem', color: '#475569'}}>Group Lessons</span>
-                                                            <span style={{fontSize: '0.875rem', fontWeight: 600, color: '#f59e0b'}}>${groupRev}</span>
+                                                            <span style={{fontSize: '0.875rem', color: 'var(--text)'}}>Group Lessons</span>
+                                                            <span style={{fontSize: '0.875rem', fontWeight: 600, color: 'var(--amber-mid)'}}>${groupRev}</span>
                                                         </div>
-                                                        <div style={{height: '8px', background: '#e2e8f0', borderRadius: '4px', overflow: 'hidden'}}>
-                                                            <div style={{height: '100%', width: `${(groupRev / total) * 100}%`, background: '#f59e0b', borderRadius: '4px'}}></div>
+                                                        <div style={{height: '8px', background: 'var(--line)', borderRadius: '4px', overflow: 'hidden'}}>
+                                                            <div style={{height: '100%', width: `${(groupRev / total) * 100}%`, background: 'var(--amber-mid)', borderRadius: '4px'}}></div>
                                                         </div>
                                                     </div>
                                                 </>
                                             );
                                         })()}
                                     </div>
-                                    
-                                    <div style={{background: 'white', borderRadius: '12px', padding: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
-                                        <h4 style={{margin: '0 0 1rem 0', color: '#1e40af'}}>Lesson Count by Type — {selectedRevenueYear}</h4>
+
+                                    <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                        <h4 style={{margin: '0 0 1rem 0', color: 'var(--navy)'}}>Lesson Count by Type — {selectedRevenueYear}</h4>
                                         {(() => {
                                             const today = new Date(); today.setHours(0,0,0,0);
                                             const currentYear = new Date().getFullYear();
@@ -2113,20 +2113,20 @@ END:VEVENT
                                                 <>
                                                     <div style={{marginBottom: '1rem'}}>
                                                         <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem'}}>
-                                                            <span style={{fontSize: '0.875rem', color: '#475569'}}>Private Lessons</span>
-                                                            <span style={{fontSize: '0.875rem', fontWeight: 600, color: '#1e40af'}}>{privateCount}</span>
+                                                            <span style={{fontSize: '0.875rem', color: 'var(--text)'}}>Private Lessons</span>
+                                                            <span style={{fontSize: '0.875rem', fontWeight: 600, color: 'var(--navy)'}}>{privateCount}</span>
                                                         </div>
-                                                        <div style={{height: '8px', background: '#e2e8f0', borderRadius: '4px', overflow: 'hidden'}}>
-                                                            <div style={{height: '100%', width: `${(privateCount / total) * 100}%`, background: '#3b82f6', borderRadius: '4px'}}></div>
+                                                        <div style={{height: '8px', background: 'var(--line)', borderRadius: '4px', overflow: 'hidden'}}>
+                                                            <div style={{height: '100%', width: `${(privateCount / total) * 100}%`, background: 'var(--blue)', borderRadius: '4px'}}></div>
                                                         </div>
                                                     </div>
                                                     <div>
                                                         <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem'}}>
-                                                            <span style={{fontSize: '0.875rem', color: '#475569'}}>Group Lessons</span>
-                                                            <span style={{fontSize: '0.875rem', fontWeight: 600, color: '#f59e0b'}}>{groupCount}</span>
+                                                            <span style={{fontSize: '0.875rem', color: 'var(--text)'}}>Group Lessons</span>
+                                                            <span style={{fontSize: '0.875rem', fontWeight: 600, color: 'var(--amber-mid)'}}>{groupCount}</span>
                                                         </div>
-                                                        <div style={{height: '8px', background: '#e2e8f0', borderRadius: '4px', overflow: 'hidden'}}>
-                                                            <div style={{height: '100%', width: `${(groupCount / total) * 100}%`, background: '#f59e0b', borderRadius: '4px'}}></div>
+                                                        <div style={{height: '8px', background: 'var(--line)', borderRadius: '4px', overflow: 'hidden'}}>
+                                                            <div style={{height: '100%', width: `${(groupCount / total) * 100}%`, background: 'var(--amber-mid)', borderRadius: '4px'}}></div>
                                                         </div>
                                                     </div>
                                                 </>
@@ -2134,10 +2134,10 @@ END:VEVENT
                                         })()}
                                     </div>
                                 </div>
-                                
-                                <div style={{background: 'white', borderRadius: '12px', padding: '1.5rem', marginTop: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
-                                    <h4 style={{margin: '0 0 0.25rem 0', color: '#1e40af'}}>Year-over-Year Comparison</h4>
-                                    <p style={{fontSize: '0.8rem', color: '#94a3b8', marginBottom: '1.25rem'}}>Past years show full year earned. Current year shows two bars: earned to date and projected full year (earned + all booked lessons).</p>
+
+                                <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', marginTop: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                    <h4 style={{margin: '0 0 0.25rem 0', color: 'var(--navy)'}}>Year-over-Year Comparison</h4>
+                                    <p style={{fontSize: '0.8rem', color: 'var(--faint)', marginBottom: '1.25rem'}}>Past years show full year earned. Current year shows two bars: earned to date and projected full year (earned + all booked lessons).</p>
                                     {(() => {
                                         const today = new Date(); today.setHours(0, 0, 0, 0);
                                         const currentYear = today.getFullYear();
@@ -2165,11 +2165,11 @@ END:VEVENT
 
                                         const years = Object.keys(yearlyEarned).map(Number).sort();
                                         if (years.length === 0 && projectedRevenue === 0) {
-                                            return <p style={{color: '#64748b', textAlign: 'center', padding: '2rem'}}>No yearly data yet</p>;
+                                            return <p style={{color: 'var(--muted)', textAlign: 'center', padding: '2rem'}}>No yearly data yet</p>;
                                         }
 
                                         const maxRevenue = Math.max(...years.map(yr => yearlyEarned[yr].revenue), projectedRevenue, 1);
-                                        const colors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
+                                        const colors = ['#3b82f6', '#0f172a', '#93c5fd', '#64748b', '#f59e0b', '#cbd5e1'];
 
                                         return (
                                             <>
@@ -2246,10 +2246,10 @@ END:VEVENT
                                                             const isUp = diff >= 0;
                                                             return pctChange !== null ? (
                                                                 <span style={{fontSize: '0.875rem'}}>
-                                                                    <strong style={{color: isUp ? '#059669' : '#dc2626'}}>{isUp ? '↑' : '↓'} {isUp ? '+' : ''}{pctChange}%</strong>
-                                                                    <span style={{color: '#64748b'}}> vs same period last year (${Math.abs(diff)} {isUp ? 'more' : 'less'} earned through {today.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })})</span>
+                                                                    <strong style={{color: isUp ? 'var(--green)' : 'var(--red)'}}>{isUp ? '↑' : '↓'} {isUp ? '+' : ''}{pctChange}%</strong>
+                                                                    <span style={{color: 'var(--muted)'}}> vs same period last year (${Math.abs(diff)} {isUp ? 'more' : 'less'} earned through {today.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })})</span>
                                                                 </span>
-                                                            ) : <span style={{color: '#64748b', fontSize: '0.875rem'}}>No lessons recorded for last year's comparison period</span>;
+                                                            ) : <span style={{color: 'var(--muted)', fontSize: '0.875rem'}}>No lessons recorded for last year's comparison period</span>;
                                                         })()}
                                                     </div>
                                                 )}
@@ -2259,7 +2259,7 @@ END:VEVENT
                                 </div>
                             </>
                         )}
-                        
+
                         {adminTab === 'students' && (() => {
                             const allStudents = getAllStudents();
                             const selectedStudent = selectedStudentKey ? allStudents.find(s => s.name && s.name.toLowerCase().trim() === selectedStudentKey) : null;
@@ -2270,9 +2270,8 @@ END:VEVENT
                             return (
                             <>
                                 <div style={{display: 'flex', justifyContent: 'flex-end', marginBottom: '1rem'}}>
-                                    <button
+                                    <button className="btn btn-primary"
                                         onClick={() => setShowAddStudentModal(true)}
-                                        style={{padding: '0.5rem 1rem', background: '#059669', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.875rem'}}
                                     >+ Add Student</button>
                                 </div>
                                 <div className="admin-stats">
@@ -2281,18 +2280,18 @@ END:VEVENT
                                     <div className="stat-card"><h4>Total Lessons Taught</h4><div className="stat-value">{allStudents.reduce((sum, s) => sum + s.completedLessons, 0)}</div></div>
                                     <div className="stat-card"><h4>Returning Students</h4><div className="stat-value">{allStudents.filter(s => s.years.length > 1).length}</div></div>
                                 </div>
-                                
+
                                 <div style={{display: 'flex', gap: '1.5rem', flexWrap: 'wrap'}}>
                                     {/* Student List */}
                                     <div style={{flex: '1 1 350px', minWidth: '300px'}}>
-                                        <div style={{background: 'white', borderRadius: '12px', padding: '1rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                        <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
                                             <div style={{marginBottom: '1rem'}}>
-                                                <input 
-                                                    type="text" 
+                                                <input
+                                                    type="text"
                                                     placeholder="Search by swimmer or parent..."
                                                     value={studentSearch}
                                                     onChange={(e) => setStudentSearch(e.target.value)}
-                                                    style={{width: '100%', padding: '0.75rem 1rem', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '0.875rem', fontFamily: 'inherit'}}
+                                                    style={{width: '100%', padding: '0.75rem 1rem', border: '1px solid var(--line)', borderRadius: 'var(--radius)', fontSize: '0.875rem', fontFamily: 'inherit'}}
                                                 />
                                             </div>
                                             <div style={{maxHeight: '500px', overflowY: 'auto'}}>
@@ -2310,29 +2309,29 @@ END:VEVENT
                                                                 onClick={() => setSelectedStudentKey(studentKey)}
                                                                 style={{
                                                                     padding: '0.75rem 1rem',
-                                                                    borderRadius: '8px',
+                                                                    borderRadius: 'var(--radius)',
                                                                     marginBottom: '0.5rem',
                                                                     cursor: 'pointer',
-                                                                    background: isSelected ? '#dbeafe' : '#f8fafc',
-                                                                    border: isSelected ? '2px solid #3b82f6' : '1px solid #e2e8f0',
+                                                                    background: isSelected ? 'var(--blue-light)' : 'var(--surface)',
+                                                                    border: isSelected ? '2px solid var(--blue)' : '1px solid var(--line)',
                                                                     transition: 'all 0.2s ease'
                                                                 }}
                                                             >
                                                                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
                                                                     <div>
-                                                                        <div style={{fontWeight: 600, color: '#1e293b'}}>
+                                                                        <div style={{fontWeight: 600, color: 'var(--ink)'}}>
                                                                             {student.name}
-                                                                            {hasNotes && <span style={{marginLeft: '0.5rem', color: '#f59e0b'}}>📝</span>}
+                                                                            {hasNotes && <span style={{marginLeft: '0.5rem', color: 'var(--amber-mid)'}}>📝</span>}
                                                                         </div>
-                                                                        {student.parents.length > 0 && <div style={{fontSize: '0.8rem', color: '#475569'}}>{student.parents.some(p => p.parent2Name) ? 'Parents/caregivers' : 'Parent'}: {student.parents.flatMap(p => [p.name, p.parent2Name]).filter(Boolean).join(', ')}</div>}
-                                                                        <div style={{fontSize: '0.75rem', color: '#64748b'}}>
-                                                                            {student.totalLessons} lesson{student.totalLessons !== 1 ? 's' : ''} 
-                                                                            {student.upcomingLessons > 0 && <span style={{color: '#059669'}}> • {student.upcomingLessons} upcoming</span>}
+                                                                        {student.parents.length > 0 && <div style={{fontSize: '0.8rem', color: 'var(--text)'}}>{student.parents.some(p => p.parent2Name) ? 'Parents/caregivers' : 'Parent'}: {student.parents.flatMap(p => [p.name, p.parent2Name]).filter(Boolean).join(', ')}</div>}
+                                                                        <div style={{fontSize: '0.75rem', color: 'var(--muted)'}}>
+                                                                            {student.totalLessons} lesson{student.totalLessons !== 1 ? 's' : ''}
+                                                                            {student.upcomingLessons > 0 && <span style={{color: 'var(--green)'}}> • {student.upcomingLessons} upcoming</span>}
                                                                         </div>
                                                                     </div>
                                                                     <div style={{textAlign: 'right'}}>
                                                                         {student.birthdays.length > 0 && (
-                                                                            <div style={{fontSize: '0.75rem', color: '#64748b'}}>Age: {student.birthdays.map(b => calculateAge(b)).join(', ')}</div>
+                                                                            <div style={{fontSize: '0.75rem', color: 'var(--muted)'}}>Age: {student.birthdays.map(b => calculateAge(b)).join(', ')}</div>
                                                                         )}
                                                                     </div>
                                                                 </div>
@@ -2341,18 +2340,18 @@ END:VEVENT
                                                         );
                                                     })}
                                                 {found.length === 0 && (
-                                                    <div style={{textAlign: 'center', padding: '2rem', color: '#64748b'}}>
+                                                    <div style={{textAlign: 'center', padding: '2rem', color: 'var(--muted)'}}>
                                                         {studentSearch ? 'No students found' : 'No students yet'}
                                                     </div>
                                                 )}
                                             </div>
                                         </div>
                                     </div>
-                                    
+
                                     {/* Student Detail */}
                                     <div style={{flex: '2 1 500px', minWidth: '300px'}}>
                                         {selectedStudent ? (
-                                            <div style={{background: 'white', borderRadius: '12px', padding: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                            <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
                                                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem'}}>
                                                     {editingStudentProfile ? (
                                                         <div style={{display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1, marginRight: '1rem'}}>
@@ -2375,76 +2374,70 @@ END:VEVENT
                                                                 style={{margin: 0, padding: '0.5rem'}}
                                                             />
                                                             <div style={{display: 'flex', gap: '0.5rem'}}>
-                                                                <button
+                                                                <button className="btn btn-primary btn-small"
                                                                     onClick={() => updateStudentProfile(selectedStudent.name, editProfileData.name, editProfileData.birthday === editProfileData.shownBirthday ? null : editProfileData.birthday, editProfileData.onlyParent)}
                                                                     disabled={!editProfileData.name.trim()}
-                                                                    style={{padding: '0.375rem 0.75rem', background: '#059669', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                                 >Save</button>
-                                                                <button
+                                                                <button className="btn btn-secondary btn-small"
                                                                     onClick={() => setEditingStudentProfile(false)}
-                                                                    style={{padding: '0.375rem 0.75rem', background: '#64748b', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                                 >Cancel</button>
                                                             </div>
                                                         </div>
                                                     ) : (
                                                         <div>
-                                                            <h3 style={{margin: 0, color: '#1e40af'}}>{selectedStudent.name}</h3>
+                                                            <h3 style={{margin: 0, color: 'var(--navy)'}}>{selectedStudent.name}</h3>
                                                             {selectedStudent.birthdays.length > 0 && (
-                                                                <p style={{margin: '0.25rem 0 0 0', color: '#64748b', fontSize: '0.875rem'}}>Age: {selectedStudent.birthdays.map(b => calculateAge(b)).join(', ')}</p>
+                                                                <p style={{margin: '0.25rem 0 0 0', color: 'var(--muted)', fontSize: '0.875rem'}}>Age: {selectedStudent.birthdays.map(b => calculateAge(b)).join(', ')}</p>
                                                             )}
                                                         </div>
                                                     )}
                                                     <div style={{display: 'flex', gap: '0.5rem', alignItems: 'center'}}>
                                                         {!editingStudentProfile && <>
-                                                        <button
+                                                        <button className="btn btn-primary btn-small"
                                                             onClick={() => {
                                                                 const today = new Date();
                                                                 const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
                                                                 setNewLessonData({ date: dateStr, time: '4:00 PM', lessonType: 'private', poolId: '', emailConfirmation: true });
                                                                 setShowAddLessonModal(true);
                                                             }}
-                                                            style={{padding: '0.4rem 0.8rem', background: '#059669', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600}}
                                                         >+ Add Lesson</button>
-                                                        <button
+                                                        <button className="btn btn-secondary btn-small"
                                                             onClick={() => {
                                                                 const parent = selectedStudent.parents.find(p => p.email) || null;
                                                                 if (!parent) { alert(`No email on file for ${selectedStudent.name}. Add contact info first.`); return; }
                                                                 sendLinkEmail(selectedStudent.name);
                                                             }}
-                                                            style={{padding: '0.4rem 0.8rem', background: '#0ea5e9', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600}}
                                                         >Email Private Link</button>
-                                                        <button
+                                                        <button className="btn btn-secondary btn-small"
                                                             onClick={() => { setEditingStudentProfile(true); setEditProfileData({ name: selectedStudent.name, birthday: selectedStudent.birthdays[0] || '', shownBirthday: selectedStudent.birthdays[0] || '', onlyParent: '' }); }}
-                                                            style={{padding: '0.4rem 0.8rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600}}
                                                         >Edit</button>
-                                                        <button
+                                                        <button className="btn btn-danger-outline btn-small"
                                                             onClick={() => { if (confirm(`Remove ${selectedStudent.name}? This permanently deletes their profile and ALL of their booked lessons (past and upcoming). This cannot be undone.`)) deleteStudent(selectedStudent.name); }}
-                                                            style={{padding: '0.4rem 0.8rem', background: '#dc2626', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600}}
                                                         >Delete</button>
                                                         </>}
                                                         <button
                                                             onClick={() => { setSelectedStudentKey(null); setEditingStudentProfile(false); }}
-                                                            style={{background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: '#64748b'}}
+                                                            style={{background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--muted)'}}
                                                         >×</button>
                                                     </div>
                                                 </div>
-                                                
+
                                                 {/* Stats */}
                                                 <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: '1rem', marginBottom: '1.5rem'}}>
-                                                    <div style={{background: '#f0fdf4', padding: '1rem', borderRadius: '8px', textAlign: 'center'}}>
-                                                        <div style={{fontSize: '1.5rem', fontWeight: 700, color: '#059669'}}>{selectedStudent.completedLessons}</div>
-                                                        <div style={{fontSize: '0.75rem', color: '#64748b'}}>Completed</div>
+                                                    <div style={{background: 'var(--green-light)', padding: '1rem', borderRadius: 'var(--radius)', textAlign: 'center'}}>
+                                                        <div style={{fontSize: '1.5rem', fontWeight: 700, color: 'var(--green)'}}>{selectedStudent.completedLessons}</div>
+                                                        <div style={{fontSize: '0.75rem', color: 'var(--muted)'}}>Completed</div>
                                                     </div>
-                                                    <div style={{background: '#dbeafe', padding: '1rem', borderRadius: '8px', textAlign: 'center'}}>
-                                                        <div style={{fontSize: '1.5rem', fontWeight: 700, color: '#1e40af'}}>{selectedStudent.upcomingLessons}</div>
-                                                        <div style={{fontSize: '0.75rem', color: '#64748b'}}>Upcoming</div>
+                                                    <div style={{background: 'var(--blue-light)', padding: '1rem', borderRadius: 'var(--radius)', textAlign: 'center'}}>
+                                                        <div style={{fontSize: '1.5rem', fontWeight: 700, color: 'var(--navy)'}}>{selectedStudent.upcomingLessons}</div>
+                                                        <div style={{fontSize: '0.75rem', color: 'var(--muted)'}}>Upcoming</div>
                                                     </div>
-                                                    <div style={{background: '#fef3c7', padding: '1rem', borderRadius: '8px', textAlign: 'center'}}>
-                                                        <div style={{fontSize: '1.5rem', fontWeight: 700, color: '#92400e'}}>${selectedStudent.totalSpent}</div>
-                                                        <div style={{fontSize: '0.75rem', color: '#64748b'}}>Total Profit</div>
+                                                    <div style={{background: 'var(--amber-light)', padding: '1rem', borderRadius: 'var(--radius)', textAlign: 'center'}}>
+                                                        <div style={{fontSize: '1.5rem', fontWeight: 700, color: 'var(--amber)'}}>${selectedStudent.totalSpent}</div>
+                                                        <div style={{fontSize: '0.75rem', color: 'var(--muted)'}}>Total Profit</div>
                                                     </div>
                                                 </div>
-                                                
+
                                                 {/* Family */}
                                                 {familyMarks && pageLinks && (
                                                     <div className="family-panel">
@@ -2452,7 +2445,7 @@ END:VEVENT
                                                         {familyNow.length > 0 ? (
                                                             <div className="family-row">
                                                                 <span>With {familyNow.map((s, i) => <React.Fragment key={s.name}>{i > 0 && ', '}<button className="link-btn" onClick={() => { setSelectedStudentKey(studentKeyOf(s)); setEditingStudentProfile(false); }}>{s.name}</button></React.Fragment>)}</span>
-                                                                <button className="family-btn" onClick={() => leaveFamily(allStudents, selectedStudent)}>{selectedStudent.name} is not in this family</button>
+                                                                <button className="btn btn-secondary btn-small" onClick={() => leaveFamily(allStudents, selectedStudent)}>{selectedStudent.name} is not in this family</button>
                                                             </div>
                                                         ) : <div className="family-row"><span>No other swimmers in this family.</span></div>}
                                                         {(() => {
@@ -2462,16 +2455,16 @@ END:VEVENT
                                                                 {whole.length > 1 && (
                                                                     <div className="family-row">
                                                                         <span>{connected ? 'Private page: everyone sees all of this family\'s lessons.' : `Private page: this family's lessons are split between ${whole.length} private links.`}</span>
-                                                                        <button className="family-btn" onClick={() => connected ? disconnect(everyone) : connect(everyone)}>{connected ? 'Stop showing them together' : 'Show them together'}</button>
+                                                                        <button className="btn btn-secondary btn-small" onClick={() => connected ? disconnect(everyone) : connect(everyone)}>{connected ? 'Stop showing them together' : 'Show them together'}</button>
                                                                     </div>
                                                                 )}
-                                                                {mixed.length > 0 && <div className="family-row"><span>Private page: {outsiders.join(', ')} {outsiders.length === 1 ? 'is' : 'are'} on the same private link as this family but not marked as family. {mixedConnected ? 'That link is still connected, so their lessons show on the others too.' : "That link still shows both, and isn't connected to any others."}</span>{mixedConnected && <button className="family-btn" onClick={() => disconnect(everyone)}>Stop showing them together</button>}</div>}
+                                                                {mixed.length > 0 && <div className="family-row"><span>Private page: {outsiders.join(', ')} {outsiders.length === 1 ? 'is' : 'are'} on the same private link as this family but not marked as family. {mixedConnected ? 'That link is still connected, so their lessons show on the others too.' : "That link still shows both, and isn't connected to any others."}</span>{mixedConnected && <button className="btn btn-secondary btn-small" onClick={() => disconnect(everyone)}>Stop showing them together</button>}</div>}
                                                             </>;
                                                         })()}
                                                         {sameLastName.map(s => (
                                                             <div className="family-row" key={s.name}>
                                                                 <span><button className="link-btn" onClick={() => { setSelectedStudentKey(studentKeyOf(s)); setEditingStudentProfile(false); }}>{s.name}</button> has the same last name but isn't marked as family</span>
-                                                                <button className="family-btn" onClick={() => joinFamilies(allStudents, selectedStudent, s)}>They are family</button>
+                                                                <button className="btn btn-secondary btn-small" onClick={() => joinFamilies(allStudents, selectedStudent, s)}>They are family</button>
                                                             </div>
                                                         ))}
                                                         {notFamily.length > sameLastName.length && (
@@ -2486,14 +2479,14 @@ END:VEVENT
                                                 {/* Parent/Contact Info */}
                                                 {(
                                                     <div style={{marginBottom: '1.5rem'}}>
-                                                        <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Contact Info</h4>
+                                                        <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Contact Info</h4>
                                                         {(selectedStudent.parents.length > 0 ? selectedStudent.parents : [{ name: '', email: '', phone: '' }]).map((parent, i) => (
-                                                            <div key={i} style={{background: '#f8fafc', padding: '0.75rem 1rem', borderRadius: '8px', marginBottom: '0.5rem'}}>
+                                                            <div key={i} style={{background: 'var(--surface)', padding: '0.75rem 1rem', borderRadius: 'var(--radius)', marginBottom: '0.5rem'}}>
                                                                 {editingStudentContact === `${selectedStudent.name}-${i}` ? (
                                                                     <div style={{display: 'flex', flexDirection: 'column', gap: '0.5rem'}}>
                                                                         <NameInputs id="edit-parent" label="Parent " compact value={editContactData.parentName} onChange={(parentName) => setEditContactData({...editContactData, parentName})} />
-                                                                        <input 
-                                                                            type="email" 
+                                                                        <input
+                                                                            type="email"
                                                                             aria-label="Email"
                                                                             value={editContactData.email}
                                                                             onChange={(e) => setEditContactData({...editContactData, email: e.target.value})}
@@ -2501,8 +2494,8 @@ END:VEVENT
                                                                             className="form-input"
                                                                             style={{margin: 0, padding: '0.5rem'}}
                                                                         />
-                                                                        <input 
-                                                                            type="tel" 
+                                                                        <input
+                                                                            type="tel"
                                                                             aria-label="Phone"
                                                                             value={editContactData.phone}
                                                                             onChange={(e) => setEditContactData({...editContactData, phone: e.target.value})}
@@ -2510,18 +2503,16 @@ END:VEVENT
                                                                             className="form-input"
                                                                             style={{margin: 0, padding: '0.5rem'}}
                                                                         />
-                                                                        <div style={{fontSize: '0.8rem', fontWeight: 600, color: '#475569', marginTop: '0.5rem'}}>Other parent or caregiver (optional)</div>
+                                                                        <div style={{fontSize: '0.8rem', fontWeight: 600, color: 'var(--text)', marginTop: '0.5rem'}}>Other parent or caregiver (optional)</div>
                                                                         <NameInputs id="edit-parent2" compact value={editContactData.parent2Name} onChange={(parent2Name) => setEditContactData({...editContactData, parent2Name})} />
                                                                         <input type="email" aria-label="Other adult's email" placeholder="Email" maxLength="200" value={editContactData.parent2Email} onChange={(e) => setEditContactData({...editContactData, parent2Email: e.target.value})} className="form-input" style={{margin: 0, padding: '0.5rem'}} />
                                                                         <input type="tel" aria-label="Other adult's phone" placeholder="Phone" maxLength="40" value={editContactData.parent2Phone} onChange={(e) => setEditContactData({...editContactData, parent2Phone: e.target.value})} className="form-input" style={{margin: 0, padding: '0.5rem'}} />
                                                                         <div style={{display: 'flex', gap: '0.5rem', marginTop: '0.25rem'}}>
-                                                                            <button 
+                                                                            <button className="btn btn-primary btn-small"
                                                                                 onClick={() => updateStudentContact(selectedStudent.name, parent, editContactData)}
-                                                                                style={{padding: '0.375rem 0.75rem', background: '#059669', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                                             >Save</button>
-                                                                            <button 
+                                                                            <button className="btn btn-secondary btn-small"
                                                                                 onClick={() => { setEditingStudentContact(null); setEditContactData({ parentName: '', email: '', phone: '' }); }}
-                                                                                style={{padding: '0.375rem 0.75rem', background: '#64748b', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                                             >Cancel</button>
                                                                         </div>
                                                                     </div>
@@ -2529,16 +2520,16 @@ END:VEVENT
                                                                     <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start'}}>
                                                                         <div>
                                                                             <div style={{fontWeight: 500}}>{parent.name || 'No parent details yet'}</div>
-                                                                            {parent.email && <div style={{fontSize: '0.875rem', color: '#3b82f6'}}>{parent.email}</div>}
-                                                                            {parent.phone && <div style={{fontSize: '0.875rem', color: '#64748b'}}>{parent.phone}</div>}
-                                                                            {secondAdultText(parent) && <div style={{marginTop: '0.5rem', fontSize: '0.875rem', color: '#64748b'}}>
+                                                                            {parent.email && <div style={{fontSize: '0.875rem', color: 'var(--blue)'}}>{parent.email}</div>}
+                                                                            {parent.phone && <div style={{fontSize: '0.875rem', color: 'var(--muted)'}}>{parent.phone}</div>}
+                                                                            {secondAdultText(parent) && <div style={{marginTop: '0.5rem', fontSize: '0.875rem', color: 'var(--muted)'}}>
                                                                                 <div style={{fontSize: '0.75rem'}}>Other parent or caregiver</div>
-                                                                                <div style={{fontWeight: 500, fontSize: '1rem', color: '#1e293b'}}>{parent.parent2Name}</div>
-                                                                                {parent.parent2Email && <div style={{color: '#3b82f6'}}>{parent.parent2Email}</div>}
+                                                                                <div style={{fontWeight: 500, fontSize: '1rem', color: 'var(--ink)'}}>{parent.parent2Name}</div>
+                                                                                {parent.parent2Email && <div style={{color: 'var(--blue)'}}>{parent.parent2Email}</div>}
                                                                                 {parent.parent2Phone && <div>{parent.parent2Phone}</div>}
                                                                             </div>}
                                                                         </div>
-                                                                        <button 
+                                                                        <button className="btn btn-secondary btn-small"
                                                                             onClick={() => {
                                                                                 setEditingStudentContact(`${selectedStudent.name}-${i}`);
                                                                                 setEditContactData({
@@ -2550,7 +2541,6 @@ END:VEVENT
                                                                                     parent2Phone: parent.parent2Phone || ''
                                                                                 });
                                                                             }}
-                                                                            style={{padding: '0.25rem 0.5rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', fontSize: '0.7rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                                         >{parent.name ? 'Edit' : 'Add'}</button>
                                                                     </div>
                                                                 )}
@@ -2558,7 +2548,7 @@ END:VEVENT
                                                         ))}
                                                     </div>
                                                 )}
-                                                
+
                                                 {/* What the family wrote when booking */}
                                                 {notesFromFamily(selectedStudent).length > 0 && (
                                                     <div className="family-notes">
@@ -2574,22 +2564,21 @@ END:VEVENT
 
                                                 {/* Notes */}
                                                 <div style={{marginBottom: '1.5rem'}}>
-                                                    <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Notes & Progress</h4>
+                                                    <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Notes & Progress</h4>
                                                     <textarea
                                                         value={editingNote}
                                                         onChange={(e) => setEditingNote(e.target.value)}
                                                         placeholder="Add notes about this student's progress, skill level, goals, etc..."
-                                                        style={{width: '100%', minHeight: '80px', padding: '0.75rem', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '0.875rem', fontFamily: 'inherit', resize: 'vertical'}}
+                                                        style={{width: '100%', minHeight: '80px', padding: '0.75rem', border: '1px solid var(--line)', borderRadius: 'var(--radius)', fontSize: '0.875rem', fontFamily: 'inherit', resize: 'vertical'}}
                                                     />
-                                                    <button 
+                                                    <button className="btn btn-primary btn-small"
                                                         onClick={() => updateStudentNote(selectedStudent.name.toLowerCase().trim(), editingNote)}
-                                                        style={{marginTop: '0.5rem', padding: '0.5rem 1rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.875rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                     >Save Notes</button>
                                                 </div>
-                                                
+
                                                 {/* Lesson History */}
                                                 <div>
-                                                    <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Lesson History</h4>
+                                                    <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Lesson History</h4>
                                                     <div style={{maxHeight: '250px', overflowY: 'auto'}}>
                                                         {selectedStudent.lessons.slice().sort((a, b) => a.date - b.date).map((lesson, i) => {
                                                             const isPast = lesson.date < new Date();
@@ -2599,29 +2588,29 @@ END:VEVENT
                                                                     justifyContent: 'space-between',
                                                                     alignItems: 'center',
                                                                     padding: '0.5rem 0.75rem',
-                                                                    borderRadius: '6px',
+                                                                    borderRadius: 'var(--radius)',
                                                                     marginBottom: '0.25rem',
-                                                                    background: lesson.isCancelled ? '#fee2e2' : isPast ? '#f8fafc' : '#f0fdf4',
+                                                                    background: lesson.isCancelled ? 'var(--red-light)' : isPast ? 'var(--surface)' : 'var(--green-light)',
                                                                     opacity: lesson.isCancelled ? 0.6 : 1
                                                                 }}>
                                                                     <div>
                                                                         <span style={{fontWeight: 500, fontSize: '0.875rem'}}>
                                                                             {lesson.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
                                                                         </span>
-                                                                        <span style={{color: '#64748b', fontSize: '0.875rem'}}> at {lesson.time}</span>
+                                                                        <span style={{color: 'var(--muted)', fontSize: '0.875rem'}}> at {lesson.time}</span>
                                                                     </div>
                                                                     <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem'}}>
                                                                         <span style={{
                                                                             fontSize: '0.75rem',
                                                                             padding: '0.25rem 0.5rem',
                                                                             borderRadius: '4px',
-                                                                            background: lesson.type === 'group' ? '#fef3c7' : '#dbeafe',
-                                                                            color: lesson.type === 'group' ? '#92400e' : '#1e40af'
+                                                                            background: lesson.type === 'group' ? 'var(--amber-light)' : 'var(--blue-light)',
+                                                                            color: lesson.type === 'group' ? 'var(--amber)' : 'var(--navy)'
                                                                         }}>{lesson.type === 'group' ? 'Group' : 'Private'}</span>
-                                                                        {lesson.isCancelled && <span style={{fontSize: '0.75rem', color: '#dc2626'}}>Cancelled</span>}
-                                                                        {!lesson.isCancelled && !isPast && <span style={{fontSize: '0.75rem', color: '#059669'}}>Upcoming</span>}
+                                                                        {lesson.isCancelled && <span style={{fontSize: '0.75rem', color: 'var(--red)'}}>Cancelled</span>}
+                                                                        {!lesson.isCancelled && !isPast && <span style={{fontSize: '0.75rem', color: 'var(--green)'}}>Upcoming</span>}
                                                                         {!lesson.isCancelled && (
-                                                                            <button 
+                                                                            <button className="btn btn-secondary btn-small"
                                                                                 onClick={() => {
                                                                                     // Find the full lesson data from bookedLessons
                                                                                     const lessonsOnDay = bookedLessons[lesson.dateKey] || [];
@@ -2634,7 +2623,6 @@ END:VEVENT
                                                                                         });
                                                                                     }
                                                                                 }}
-                                                                                style={{padding: '0.2rem 0.5rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', fontSize: '0.65rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                                             >Edit</button>
                                                                         )}
                                                                     </div>
@@ -2643,10 +2631,10 @@ END:VEVENT
                                                         })}
                                                     </div>
                                                 </div>
-                                                
+
                                                 {/* Timeline */}
                                                 {selectedStudent.firstLesson && (
-                                                    <div style={{marginTop: '1rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', fontSize: '0.75rem', color: '#64748b'}}>
+                                                    <div style={{marginTop: '1rem', padding: '0.75rem', background: 'var(--surface)', borderRadius: 'var(--radius)', fontSize: '0.75rem', color: 'var(--muted)'}}>
                                                         <strong>First lesson:</strong> {selectedStudent.firstLesson.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
                                                         {selectedStudent.lastLesson && selectedStudent.lastLesson > selectedStudent.firstLesson && (
                                                             <> • <strong>Most recent/upcoming:</strong> {selectedStudent.lastLesson.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</>
@@ -2655,10 +2643,10 @@ END:VEVENT
                                                 )}
                                             </div>
                                         ) : (
-                                            <div style={{background: 'white', borderRadius: '12px', padding: '3rem', textAlign: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
+                                            <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '3rem', textAlign: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
                                                 <div style={{fontSize: '3rem', marginBottom: '1rem'}}>👈</div>
-                                                <h3 style={{margin: '0 0 0.5rem 0', color: '#1e293b'}}>Select a Student</h3>
-                                                <p style={{margin: 0, color: '#64748b'}}>Click on a student from the list to view their details, lesson history, and add notes.</p>
+                                                <h3 style={{margin: '0 0 0.5rem 0', color: 'var(--ink)'}}>Select a Student</h3>
+                                                <p style={{margin: 0, color: 'var(--muted)'}}>Click on a student from the list to view their details, lesson history, and add notes.</p>
                                             </div>
                                         )}
                                     </div>
@@ -2694,11 +2682,11 @@ END:VEVENT
                     {editingLesson && (
                         <div className="modal-overlay">
                             <div className="modal" style={{maxWidth: '500px'}}>
-                                <h4 style={{color: '#1e40af'}}>Edit Lesson</h4>
-                                <p style={{color: '#64748b', marginBottom: '1rem', fontSize: '0.875rem'}}>
+                                <h4 style={{color: 'var(--navy)'}}>Edit Lesson</h4>
+                                <p style={{color: 'var(--muted)', marginBottom: '1rem', fontSize: '0.875rem'}}>
                                     Original: {editingLesson.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })} at {editingLesson.time}
                                 </p>
-                                
+
                                 {(() => {
                                     const getAvailableTimesForEdit = (dateKey, poolId) => {
                                         const lessons = bookedLessons[dateKey] || [];
@@ -2754,7 +2742,7 @@ END:VEVENT
                                                     {editAvailableTimes.map(t => <option key={t} value={t}>{t}</option>)}
                                                 </select>
                                             ) : (
-                                                <div style={{color: '#dc2626', fontSize: '0.75rem', padding: '0.5rem 0', fontWeight: 500}}>All slots taken for this date.</div>
+                                                <div style={{color: 'var(--red)', fontSize: '0.75rem', padding: '0.5rem 0', fontWeight: 500}}>All slots taken for this date.</div>
                                             )}
                                         </div>
                                     </div>
@@ -2786,9 +2774,9 @@ END:VEVENT
                                             </select>
                                         </div>
                                     )}
-                                    
-                                    <div style={{borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.25rem'}}>
-                                        <div style={{fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: '0.5rem'}}>Parent/Contact</div>
+
+                                    <div style={{borderTop: '1px solid var(--line)', paddingTop: '0.75rem', marginTop: '0.25rem'}}>
+                                        <div style={{fontSize: '0.75rem', fontWeight: 600, color: 'var(--text)', marginBottom: '0.5rem'}}>Parent/Contact</div>
                                         <div className="form-group" style={{margin: '0 0 0.5rem 0'}}>
                                             <NameInputs id="lesson-parent" label="Parent " compact value={editLessonData.parentName} onChange={(parentName) => setEditLessonData({...editLessonData, parentName})} />
                                         </div>
@@ -2803,34 +2791,34 @@ END:VEVENT
                                             </div>
                                         </div>
                                     </div>
-                                    
-                                    <div style={{borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.25rem'}}>
-                                        <div style={{fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: '0.5rem'}}>Swimmer 1</div>
+
+                                    <div style={{borderTop: '1px solid var(--line)', paddingTop: '0.75rem', marginTop: '0.25rem'}}>
+                                        <div style={{fontSize: '0.75rem', fontWeight: 600, color: 'var(--text)', marginBottom: '0.5rem'}}>Swimmer 1</div>
                                         <NameInputs id="lesson-swimmer1" compact value={editLessonData.swimmer1Name} onChange={(name) => setEditLessonData({...editLessonData, swimmer1Name: name})} />
                                         <div style={{marginTop: '0.5rem'}}>
                                             <div className="form-group" style={{margin: 0}}>
                                                 <label style={{fontSize: '0.75rem'}}>Birthday</label>
                                                 <input type="date" value={editLessonData.swimmer1Birthday} onChange={(e) => setEditLessonData({...editLessonData, swimmer1Birthday: e.target.value})} className="form-input" style={{margin: 0}} />
-                                                {editLessonData.swimmer1Birthday && <div style={{fontSize: '0.7rem', color: '#64748b'}}>Age: {calculateAge(editLessonData.swimmer1Birthday)}</div>}
+                                                {editLessonData.swimmer1Birthday && <div style={{fontSize: '0.7rem', color: 'var(--muted)'}}>Age: {calculateAge(editLessonData.swimmer1Birthday)}</div>}
                                             </div>
                                         </div>
                                     </div>
 
                                     {editLessonData.lessonType === 'group' && (
-                                        <div style={{borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.25rem'}}>
-                                            <div style={{fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: '0.5rem'}}>Swimmer 2</div>
+                                        <div style={{borderTop: '1px solid var(--line)', paddingTop: '0.75rem', marginTop: '0.25rem'}}>
+                                            <div style={{fontSize: '0.75rem', fontWeight: 600, color: 'var(--text)', marginBottom: '0.5rem'}}>Swimmer 2</div>
                                             <NameInputs id="lesson-swimmer2" compact value={editLessonData.swimmer2Name} onChange={(name) => setEditLessonData({...editLessonData, swimmer2Name: name})} />
                                             <div style={{marginTop: '0.5rem'}}>
                                                 <div className="form-group" style={{margin: 0}}>
                                                     <label style={{fontSize: '0.75rem'}}>Birthday</label>
                                                     <input type="date" value={editLessonData.swimmer2Birthday} onChange={(e) => setEditLessonData({...editLessonData, swimmer2Birthday: e.target.value})} className="form-input" style={{margin: 0}} />
-                                                    {editLessonData.swimmer2Birthday && <div style={{fontSize: '0.7rem', color: '#64748b'}}>Age: {calculateAge(editLessonData.swimmer2Birthday)}</div>}
+                                                    {editLessonData.swimmer2Birthday && <div style={{fontSize: '0.7rem', color: 'var(--muted)'}}>Age: {calculateAge(editLessonData.swimmer2Birthday)}</div>}
                                                 </div>
                                             </div>
                                         </div>
                                     )}
 
-                                    <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.25rem', cursor: 'pointer'}}>
+                                    <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', borderTop: '1px solid var(--line)', paddingTop: '0.75rem', marginTop: '0.25rem', cursor: 'pointer'}}>
                                         <input type="checkbox" checked={!!editLessonData.emailConfirmation} onChange={(e) => setEditLessonData({...editLessonData, emailConfirmation: e.target.checked})} />
                                         Email an updated confirmation to the parent
                                     </label>
@@ -2839,7 +2827,7 @@ END:VEVENT
                                 })()}
 
                                 <div className="btn-row" style={{marginTop: '1.5rem'}}>
-                                    <button onClick={saveEditedLesson} className="btn btn-success">Save Changes</button>
+                                    <button onClick={saveEditedLesson} className="btn btn-primary">Save Changes</button>
                                     <button onClick={() => { setEditingLesson(null); setEditLessonData({}); cancelSingleLesson(editingLesson.dateKey, editingLesson); }} className="btn btn-danger">Cancel Lesson</button>
                                     <button onClick={() => { setEditingLesson(null); setEditLessonData({}); }} className="btn btn-secondary">Close</button>
                                 </div>
@@ -2849,18 +2837,18 @@ END:VEVENT
                     {showAddStudentModal && (
                         <div className="modal-overlay">
                             <div className="modal" style={{maxWidth: '460px'}}>
-                                <h4 style={{color: '#059669'}}>Add New Student</h4>
-                                <p style={{color: '#64748b', fontSize: '0.875rem', marginBottom: '1rem'}}>Enter the student's name and birthday. You can add lessons and contact info after creating the student.</p>
+                                <h4 style={{color: 'var(--green)'}}>Add New Student</h4>
+                                <p style={{color: 'var(--muted)', fontSize: '0.875rem', marginBottom: '1rem'}}>Enter the student's name and birthday. You can add lessons and contact info after creating the student.</p>
                                 <div className="form-group" style={{margin: '0 0 0.75rem 0'}}>
                                     <NameInputs id="new-student" label="Student " firstRequired value={newStudentData.name} onChange={(name) => setNewStudentData({...newStudentData, name})} />
                                 </div>
                                 <div className="form-group" style={{margin: '0 0 0.75rem 0'}}>
-                                    <label style={{fontSize: '0.8rem', fontWeight: 600}}>Birthday <span style={{color: '#dc2626'}}>*</span></label>
+                                    <label style={{fontSize: '0.8rem', fontWeight: 600}}>Birthday <span style={{color: 'var(--red)'}}>*</span></label>
                                     <input type="date" value={newStudentData.birthday} onChange={(e) => setNewStudentData({...newStudentData, birthday: e.target.value})} className="form-input" />
-                                    {newStudentData.birthday && <div style={{fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem'}}>Age: {calculateAge(newStudentData.birthday)}</div>}
+                                    {newStudentData.birthday && <div style={{fontSize: '0.75rem', color: 'var(--muted)', marginTop: '0.25rem'}}>Age: {calculateAge(newStudentData.birthday)}</div>}
                                 </div>
-                                <div style={{borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.5rem'}}>
-                                    <div style={{fontSize: '0.75rem', fontWeight: 600, color: '#64748b', marginBottom: '0.5rem'}}>Optional contact info</div>
+                                <div style={{borderTop: '1px solid var(--line)', paddingTop: '0.75rem', marginTop: '0.5rem'}}>
+                                    <div style={{fontSize: '0.75rem', fontWeight: 600, color: 'var(--muted)', marginBottom: '0.5rem'}}>Optional contact info</div>
                                     <div className="form-group" style={{margin: '0 0 0.5rem 0'}}>
                                         <NameInputs id="new-parent" label="Parent " compact value={newStudentData.parentName} onChange={(parentName) => setNewStudentData({...newStudentData, parentName})} />
                                     </div>
@@ -2876,7 +2864,7 @@ END:VEVENT
                                     </div>
                                 </div>
                                 <div className="btn-row" style={{marginTop: '1.5rem'}}>
-                                    <button onClick={addManualStudent} disabled={!newStudentData.name.trim() || !newStudentData.birthday} className="btn btn-success">Save Student</button>
+                                    <button onClick={addManualStudent} disabled={!newStudentData.name.trim() || !newStudentData.birthday} className="btn btn-primary">Save Student</button>
                                     <button onClick={() => { setShowAddStudentModal(false); setNewStudentData({ name: '', birthday: '', parentName: '', email: '', phone: '' }); }} className="btn btn-secondary">Cancel</button>
                                 </div>
                             </div>
@@ -2885,8 +2873,8 @@ END:VEVENT
                     {showAddLessonModal && selectedStudentKey && (
                         <div className="modal-overlay">
                             <div className="modal" style={{maxWidth: '460px'}}>
-                                <h4 style={{color: '#1e40af'}}>Add Lesson</h4>
-                                <p style={{color: '#64748b', fontSize: '0.875rem', marginBottom: '1rem'}}>Manually schedule a lesson for this student.</p>
+                                <h4 style={{color: 'var(--navy)'}}>Add Lesson</h4>
+                                <p style={{color: 'var(--muted)', fontSize: '0.875rem', marginBottom: '1rem'}}>Manually schedule a lesson for this student.</p>
                                 {(() => {
                                     const getAvailableTimesForAdd = (date, poolId) => {
                                         if (!date) return ALL_LESSON_TIMES;
@@ -2913,17 +2901,17 @@ END:VEVENT
                                         <>
                                         <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem'}}>
                                             <div className="form-group" style={{margin: 0}}>
-                                                <label style={{fontSize: '0.8rem', fontWeight: 600}}>Date <span style={{color: '#dc2626'}}>*</span></label>
+                                                <label style={{fontSize: '0.8rem', fontWeight: 600}}>Date <span style={{color: 'var(--red)'}}>*</span></label>
                                                 <input type="date" value={newLessonData.date} onChange={handleDateChange} className="form-input" />
                                             </div>
                                             <div className="form-group" style={{margin: 0}}>
-                                                <label style={{fontSize: '0.8rem', fontWeight: 600}}>Time <span style={{color: '#dc2626'}}>*</span></label>
+                                                <label style={{fontSize: '0.8rem', fontWeight: 600}}>Time <span style={{color: 'var(--red)'}}>*</span></label>
                                                 {availableTimes.length > 0 ? (
                                                     <select value={newLessonData.time} onChange={(e) => setNewLessonData({...newLessonData, time: e.target.value})} className="form-select">
                                                         {availableTimes.map(t => <option key={t} value={t}>{t}</option>)}
                                                     </select>
                                                 ) : (
-                                                    <div style={{color: '#dc2626', fontSize: '0.8rem', padding: '0.5rem 0', fontWeight: 500}}>All slots taken for this date.</div>
+                                                    <div style={{color: 'var(--red)', fontSize: '0.8rem', padding: '0.5rem 0', fontWeight: 500}}>All slots taken for this date.</div>
                                                 )}
                                             </div>
                                         </div>
@@ -2936,7 +2924,7 @@ END:VEVENT
                                         </div>
                                         {pools.length > 0 && (
                                             <div className="form-group" style={{margin: '0.75rem 0 0 0'}}>
-                                                <label style={{fontSize: '0.8rem', fontWeight: 600}}>Pool <span style={{color: '#dc2626'}}>*</span></label>
+                                                <label style={{fontSize: '0.8rem', fontWeight: 600}}>Pool <span style={{color: 'var(--red)'}}>*</span></label>
                                                 <select value={newLessonData.poolId} onChange={handlePoolChange} className="form-select">
                                                     <option value="" disabled>— Select a pool —</option>
                                                     {pools.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -2951,14 +2939,14 @@ END:VEVENT
                                     );
                                 })()}
                                 <div className="btn-row" style={{marginTop: '1.5rem'}}>
-                                    <button onClick={addManualLesson} disabled={!newLessonData.date || !newLessonData.time || (pools.length > 0 && !newLessonData.poolId)} className="btn btn-success">Save Lesson</button>
+                                    <button onClick={addManualLesson} disabled={!newLessonData.date || !newLessonData.time || (pools.length > 0 && !newLessonData.poolId)} className="btn btn-primary">Save Lesson</button>
                                     <button onClick={() => setShowAddLessonModal(false)} className="btn btn-secondary">Cancel</button>
                                 </div>
                             </div>
                         </div>
                     )}
                     {savingIndicator && (
-                        <div style={{position: 'fixed', top: '1rem', right: '1rem', background: '#1e40af', color: 'white', padding: '0.5rem 1rem', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.2)', zIndex: 2000, fontSize: '0.875rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '0.5rem'}}>
+                        <div style={{position: 'fixed', top: '1rem', right: '1rem', background: 'var(--navy)', color: 'white', padding: '0.5rem 1rem', borderRadius: 'var(--radius)', boxShadow: '0 4px 12px rgba(0,0,0,0.2)', zIndex: 2000, fontSize: '0.875rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '0.5rem'}}>
                             <div style={{width: '14px', height: '14px', border: '2px solid rgba(255,255,255,0.3)', borderTopColor: 'white', borderRadius: '50%', animation: 'spin 0.8s linear infinite'}}></div>
                             Saving…
                         </div>
@@ -2968,13 +2956,13 @@ END:VEVENT
                             <div className="modal">
                                 <h4 className="danger">⚠️ Reset All Data</h4>
                                 <p style={{marginBottom: '1rem'}}>This will permanently delete:</p>
-                                <ul style={{marginLeft: '1.5rem', marginBottom: '1rem', color: '#64748b'}}>
+                                <ul style={{marginLeft: '1.5rem', marginBottom: '1rem', color: 'var(--muted)'}}>
                                     <li>All booked lessons</li>
                                     <li>All cancelled lessons</li>
                                     <li>All blocked dates and weekdays</li>
                                     <li>Date window settings</li>
                                 </ul>
-                                <p style={{fontWeight: 600, color: '#dc2626'}}>This action cannot be undone! Use Download Backup first if you might need any of it.</p>
+                                <p style={{fontWeight: 600, color: 'var(--red)'}}>This action cannot be undone! Use Download Backup first if you might need any of it.</p>
                                 <div className="btn-row">
                                     <button onClick={resetAllData} className="btn btn-danger">Yes, Reset Everything</button>
                                     <button onClick={() => setShowResetModal(false)} className="btn btn-secondary">Cancel</button>
@@ -2994,9 +2982,9 @@ END:VEVENT
 
         return (
             <>
-                <section className="hero"><div className="hero-content"><h1>Swim for Life</h1><p className="tagline">Private Swim Lessons · Ages 3 &amp; Up</p><p className="hero-subtagline">Swimming · Diving · Stroke Work</p><button className="hero-button" onClick={() => handleBookingClick(null)}>Book a private lesson</button><button className="hero-button hero-button-secondary" aria-expanded={showAbout} aria-controls="about" onClick={() => { setShowAbout(a => !a); setTimeout(() => { if (!showAbout) document.getElementById('about').scrollIntoView({ behavior: 'smooth' }); }, 50); }}>About Coach Conor</button><button className="hero-button hero-button-secondary" aria-expanded={showLocations} aria-controls="locations" onClick={() => { setShowLocations(l => !l); setTimeout(() => { if (!showLocations) document.getElementById('locations').scrollIntoView({ behavior: 'smooth' }); }, 50); }}>Available Locations</button><button className="hero-button hero-button-secondary" aria-expanded={showContact} aria-controls="contact" onClick={() => { setShowContact(c => !c); setTimeout(() => { if (!showContact) document.getElementById('contact').scrollIntoView({ behavior: 'smooth' }); }, 50); }}>Contact Info</button></div></section>
+                <section className="hero"><div className="hero-content"><h1>Swim for Life</h1><p className="tagline">Private Swim Lessons · Ages 3 &amp; Up</p><p className="hero-subtagline">Swimming · Diving · Stroke Work</p><button className="hero-button" onClick={() => handleBookingClick(null)}>Book a private lesson</button><button className="hero-button" aria-expanded={showAbout} aria-controls="about" onClick={() => { setShowAbout(a => !a); setTimeout(() => { if (!showAbout) document.getElementById('about').scrollIntoView({ behavior: 'smooth' }); }, 50); }}>About Coach Conor</button><button className="hero-button" aria-expanded={showLocations} aria-controls="locations" onClick={() => { setShowLocations(l => !l); setTimeout(() => { if (!showLocations) document.getElementById('locations').scrollIntoView({ behavior: 'smooth' }); }, 50); }}>Available Locations</button><button className="hero-button" aria-expanded={showContact} aria-controls="contact" onClick={() => { setShowContact(c => !c); setTimeout(() => { if (!showContact) document.getElementById('contact').scrollIntoView({ behavior: 'smooth' }); }, 50); }}>Contact Info</button></div></section>
                 <section className={`about-section ${showAbout ? 'visible' : ''}`} id="about"><div className="about-content"><h2>About Coach Conor</h2><div className="about-photo-wrapper"><img src="coach-conor.jpg" alt="Coach Conor Mulligan" className="about-photo" width="200" height="200" loading="lazy" /></div><p>Coach Conor is a Raleigh native with a deep love of swimming and a life of experience in the sport. He currently serves as the head coach of the Wood Valley Otters, returning this year for his fifth year. He has over ten years of coaching experience working with swimmers of all ages on technique and stroke work.</p><p>When Coach Conor is not coaching in the summer, he works as a humanities teacher for middle and high schoolers at St. Thomas More Academy. He is the head coach of the school's swim team, which he started in 2015 while he was a student.</p><p>Coach Conor graduated from Hillsdale College and now lives in Knightdale with his lovely wife and daughter. During his free time, he enjoys reading, writing, and playing board games.</p><p className="about-certified">Coach Conor is lifeguard certified.</p></div></section>
-                <section className={`locations-section ${showLocations ? 'visible' : ''}`} id="locations"><div className="locations-content"><h2>Available Locations</h2>{pools.length === 0 ? <p className="locations-empty">No locations are currently listed. Check back soon!</p> : pools.map(pool => (<div key={pool.id} className="location-card"><div className="location-name">{pool.name}</div>{pool.address && <div className="location-address">{pool.address}</div>}<div className="location-card-actions"><button className="location-book-btn" onClick={() => handleLocationBookingClick(pool.id)}>Book a lesson here</button>{pool.address && <a className="location-directions-btn" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pool.address)}`} target="_blank" rel="noopener noreferrer">Get directions</a>}</div></div>))}</div></section>
+                <section className={`locations-section ${showLocations ? 'visible' : ''}`} id="locations"><div className="locations-content"><h2>Available Locations</h2>{pools.length === 0 ? <p className="locations-empty">No locations are currently listed. Check back soon!</p> : pools.map(pool => (<div key={pool.id} className="location-card"><div className="location-name">{pool.name}</div>{pool.address && <div className="location-address">{pool.address}</div>}<div className="location-card-actions"><button className="btn btn-primary" onClick={() => handleLocationBookingClick(pool.id)}>Book a lesson here</button>{pool.address && <a className="btn btn-secondary" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pool.address)}`} target="_blank" rel="noopener noreferrer">Get directions</a>}</div></div>))}</div></section>
                 <section className="pricing"><h2>Pricing</h2><div className="price-grid"><button type="button" className="price-card" onClick={() => handleBookingClick('private')}><div className="swimmers">1 Swimmer</div><div className="amount">$40</div><div className="duration">30 minutes</div><div className="click-hint">Click to book</div></button><button type="button" className="price-card" onClick={() => handleBookingClick('group')}><div className="swimmers">2 Swimmers</div><div className="amount">$70</div><div className="duration">30 minutes</div><div className="click-hint">Click to book</div></button></div><div className="info-grid"><div className="info-card"><h3>What to Bring</h3><p>Swimsuit, goggles and a towel.</p></div><div className="info-card"><h3>Payment</h3><p>Cash, check or Zelle.</p></div><div className="info-card"><h3>Cancellations</h3><p>Please try to give at least 24 hours notice if you need to cancel or reschedule.</p></div></div></section>
                 <section className={`calendar-section ${showCalendar ? 'visible' : ''}`} id="calendar"><h2>Book Your Lesson</h2>{scheduleState === 'loading' || (scheduleState === 'ready' && bookingOpen === null) ? <p className="calendar-notice">Loading the schedule…</p> : scheduleState === 'error' || !bookingOpen ? <p className="calendar-notice" role="alert">Online booking isn't available right now. Please try again shortly, or contact Coach Conor at <a href="tel:+19196951534">919-695-1534</a>.</p> : <SwimLessonCalendar {...{preselectedType, preselectedPool, autoBookWeekly, bookedLessons, cancelledLessons, bookLessons, familySchedule: ownSchedule, isDateBlocked, getFirstAvailableDate, getClosestAvailableTo, dateWindowEnd, lessonTypeUpdate, weekdayTimeSettings, dateTimeSettings, pools, poolSettings, syncStudentFromLesson}} />}</section>
                 <section className={`contact-section ${showContact ? 'visible' : ''}`} id="contact"><div className="contact-content"><h2>Contact</h2><p className="contact-intro">Questions about lessons? Reach out anytime — I'm happy to help.</p><div className="contact-grid"><a className="contact-card" href="tel:+19196951534"><div className="contact-label">Phone</div><div className="contact-value">919-695-1534</div></a><a className="contact-card" href="mailto:coach.conor.mulligan@gmail.com"><div className="contact-label">Email</div><div className="contact-value">coach.conor.mulligan@<wbr />gmail.com</div></a></div></div></section><footer><p>&copy; {new Date().getFullYear()} Swim for Life, LLC</p></footer>

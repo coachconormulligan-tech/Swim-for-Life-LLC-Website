@@ -38,8 +38,8 @@
                     })}
                 </div>
                 <div className="legend">
-                    <div className="legend-item"><div className="legend-bar" style={{background: '#cbd5e1'}}></div><span>Booked</span></div>
-                    <div className="legend-item"><div className="legend-bar" style={{background: '#93c5fd'}}></div><span>Available</span></div>
+                    <div className="legend-item"><div className="legend-bar" style={{background: 'var(--line-strong)'}}></div><span>Booked</span></div>
+                    <div className="legend-item"><div className="legend-bar" style={{background: 'var(--blue-mid)'}}></div><span>Available</span></div>
                     <div className="legend-item"><div className="legend-box current-lesson"></div><span>Current lesson</span></div>
                 </div>
             </div>
@@ -74,11 +74,11 @@
                                 : !chosenTime ? <p>That time was just taken. Please choose another.</p>
                                 : <p><s>{dayLabel(item.dateKey)} at {item.time}</s><br/><strong>{dayLabel(dateKey)} at {chosenTime}</strong></p>}
                         </div>
-                        {dateKey && times.length > 0 && <div className="form-group"><label htmlFor="move-time">New time</label><select id="move-time" className="form-select" value={chosenTime} onChange={(e) => setTime(e.target.value)}>{!chosenTime && <option value="">Choose a time</option>}{times.map(t => <option key={t} value={t}>{t}</option>)}</select></div>}
+                        {dateKey && times.length > 0 && <div className="form-group"><div className="group-label" id="move-time">New time</div><TimeButtons labelId="move-time" times={times} value={chosenTime} onChange={setTime} /></div>}
                     </>
                 )}
                 <div className="btn-row">
-                    {openDays.length > 0 && <button type="button" onClick={() => onPick({ dateKey, time: chosenTime })} disabled={!chosenTime} className="btn btn-success">Choose this time</button>}
+                    {openDays.length > 0 && <button type="button" onClick={() => onPick({ dateKey, time: chosenTime })} disabled={!chosenTime} className="btn btn-primary">Choose this time</button>}
                     <button type="button" onClick={onClose} className="btn btn-secondary">Go back</button>
                 </div>
             </Dialog>
@@ -177,10 +177,10 @@
                     </div>
                     {canChange && (SwimBookings.canChangeOnline(l.dateKey, l.time) ? (
                         <div className="my-lesson-actions">
-                            {(!isPicked || to) && <button type="button" disabled={!!busy} aria-label={`Reschedule ${label}`} onClick={() => setMoving(l)}>{to ? 'Change time' : 'Reschedule'}</button>}
+                            {(!isPicked || to) && <button type="button" className="btn btn-secondary btn-small" disabled={!!busy} aria-label={`Reschedule ${label}`} onClick={() => setMoving(l)}>{to ? 'Change time' : 'Reschedule'}</button>}
                             {isPicked
-                                ? <button type="button" disabled={!!busy} aria-label={`Undo the change to ${label}`} onClick={() => undoOne(id)}>Undo</button>
-                                : <button type="button" disabled={!!busy} className="cancel" aria-label={`Cancel ${label}`} onClick={() => pick(id, null)}>Cancel</button>}
+                                ? <button type="button" className="btn btn-secondary btn-small" disabled={!!busy} aria-label={`Undo the change to ${label}`} onClick={() => undoOne(id)}>Undo</button>
+                                : <button type="button" disabled={!!busy} className="btn btn-danger-outline btn-small" aria-label={`Cancel ${label}`} onClick={() => pick(id, null)}>Cancel</button>}
                         </div>
                     ) : <div className="my-lesson-late">Less than 24 hours away. To change it, call <a href="tel:+19196951534">919-695-1534</a>.</div>)}
                 </div>

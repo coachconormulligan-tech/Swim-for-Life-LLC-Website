@@ -114,7 +114,7 @@ COMMON EDIT SCENARIOS
 1. CHANGE CALENDAR APPEARANCE
    - Day cell styling: styles.css (search for .day-cell)
    - Calendar grid: styles.css (search for .days-grid)
-   - Colors: styles.css (search for hex codes)
+   - Colors: styles.css (the theme, at the top)
 
 2. MODIFY BOOKING FLOW
    - Form validation: SwimLessonCalendar.js (handleBookClick)
@@ -156,24 +156,17 @@ FIREBASE COLLECTIONS STRUCTURE
 - 'studentNotes': { data: { "student name": "note text", ... } }
 
 ================================================================
-COLOR SCHEME REFERENCE
+THEME: COLORS, BUTTONS AND CORNERS
 ================================================================
 
-Primary Blues:
-- #0f172a (dark navy)
-- #1e40af (primary blue)
-- #3b82f6 (bright blue)
-- #93c5fd (light blue)
-
-Grays:
-- #64748b (medium gray)
-- #cbd5e1 (light gray)
-- #f8fafc (background gray)
-
-Status Colors:
-- #059669 (success green)
-- #dc2626 (error/conflict red)
-- #fcd34d (warning yellow)
+The whole site shares one look. It is set at the top of styles.css, with a note on when to use
+each color and button. Change a color there and it changes everywhere.
+- Use var(--navy), var(--green) and so on, never a new color code.
+- Use the .btn classes, never a button styled by hand. The main thing to do next is the one
+  filled button; everything else is outlined. Red is only for cancelling and deleting.
+- Put a set of equal choices in .btn-grid, so they are all the same size.
+Three places keep their own color codes because they can't read styles.css: the printed
+schedule, the year colors in the Revenue chart, and emails (emails.js, email-template.html).
 
 ================================================================
 

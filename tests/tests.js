@@ -217,7 +217,7 @@ test('The calendar file has each lesson, the pool address and a reminder', async
     await isBooked(page);
     let file;
     page.window.URL.createObjectURL = (blob) => { file = blob; return '#'; };
-    await page.click('Download Calendar File (.ics)');
+    await page.click('Add to My Calendar');
     const text = await file.text();
     check(text.split('\r\n').every(line => line.length <= 75) && !/[^\r]\n/.test(text), 'The calendar file has lines that are too long or end the wrong way.');
     const lines = text.replace(/\r\n /g, '').split('\r\n');
@@ -273,6 +273,83 @@ test('Leaving the note blank books as usual and adds nothing', async () => {
     check(!JSON.stringify(coach).includes('Note from'), 'The email has an empty note.');
 });
 
+// ---- The booking form ----------------------------------------------------------------------
+test('Picking a day slides the page to its times', async () => {
+    const page = await Page.open();
+    page.frame.style.height = '600px';
+    const atTop = (part) => { const el = page.doc.querySelector(part); return el && Math.abs(el.getBoundingClientRect().top) < 60; };
+    await page.openCalendar('July');
+    await until(() => atTop('#calendar'), 'the page to finish sliding to the calendar');
+    await page.pickDay('July', 3);
+    await until(() => atTop('.booking-panel'), 'the times to be at the top of the screen');
+});
+
+test('Book points out what is missing instead of doing nothing', async () => {
+    const page = await Page.open();
+    await page.openCalendar('July');
+    await page.pickDay('July', 3);
+    await page.fill('#book-parent-first', 'Pat');
+    await page.fill('#book-email', 'smith');
+    await page.fill('#book-birthday1', '2027-06-01'); // today, which a phone's date picker starts on
+    await page.click('Book', '.booking-panel');
+    const wrong = [...page.doc.querySelectorAll('.booking-panel [aria-invalid=true]')].map(f => f.id);
+    same(wrong, ['book-parent-last', 'book-email', 'book-phone', 'book-swimmer1-first', 'book-birthday1'], 'The wrong fields are marked.');
+    same(page.doc.activeElement.id, 'book-parent-last', 'The first of them should be selected.');
+    check(!page.doc.querySelector('[role=dialog]'), 'It should not ask to confirm yet.');
+    await page.fill('#book-parent-last', 'Smith');
+    check(!page.doc.querySelector('#book-parent-last-error'), 'A field should stop being marked once it is changed.');
+});
+
+test('The total price is shown before booking', async () => {
+    const page = await Page.open();
+    await page.openCalendar('July');
+    await page.pickDay('July', 3);
+    await page.fill('#book-type', 'group');
+    check(page.doc.querySelector('.booking-type-toggle').innerText.includes('3 lessons × $70 = $210'), 'The weekly choice does not show its total.');
+    await page.click('Cancel', '.booking-panel');
+    page.close();
+    putSlot(7, 10, '4:00 PM');
+    const visit = await Page.open();
+    await visit.book('July', 3, 'Weekly');
+    await visit.click('Skip All');
+    check((await visit.dialog('Book these lessons')).innerText.includes('2 lessons × $40 = $80'), 'The last step does not show the total for the lessons left.');
+});
+
+test('What a family typed is still there if the page reloads, until they book', async () => {
+    const page = await Page.open();
+    await page.openCalendar('July');
+    await page.pickDay('July', 3);
+    await page.click('3:30 PM', '.booking-panel');
+    await page.click(/^Single/, '.booking-type-toggle');
+    await page.fill('#book-parent-first', 'Pat');
+    await page.fill('#book-parent-last', 'Smith');
+    await page.fill('#book-email', 'smith@example.com');
+    page.close();
+    const again = await Page.open();
+    await until(() => again.doc.querySelector('.booking-panel'), 'the form to come back');
+    check(again.doc.querySelector('#calendar').classList.contains('visible'), 'The booking section is hidden.');
+    same(['first', 'last'].map(n => again.doc.querySelector(`#book-parent-${n}`).value), ['Pat', 'Smith'], 'The name is gone.');
+    await again.fill('#book-phone', '9195550123');
+    await again.fill('#book-swimmer1-first', 'Amy');
+    await again.fill('#book-birthday1', '2019-03-04');
+    await again.click('Book', '.booking-panel');
+    await again.click('Confirm Booking', '[role=dialog]');
+    await isBooked(again);
+    same(savedLessons(), ['July 3 3:30 PM'], 'The day, time or kind of booking changed.');
+    same(again.window.sessionStorage.length, 0, 'The details should not be kept after booking.');
+});
+
+test('If the time was taken before the page reloaded, another is offered', async () => {
+    const page = await Page.open();
+    await page.openCalendar('July');
+    await page.pickDay('July', 3);
+    page.close();
+    putSlot(7, 3, '4:00 PM');
+    const again = await Page.open();
+    const active = await until(() => again.doc.querySelector('.time-btn.active'), 'a time to be picked');
+    same(active.innerText, '3:30 PM', 'The wrong time is picked.');
+});
+
 // ---- Offered times -------------------------------------------------------------------------
 // rules.py checks firestore.rules against the same list, so the two can't come to disagree.
 test('The calendar offers exactly the times that the database rules accept', async () => {
@@ -288,7 +365,7 @@ test('The calendar offers exactly the times that the database rules accept', asy
             same(open, expected.length > 0, `${name} ${d}: whether it can be picked`);
             if (!open) continue;
             await page.pickDay(name, d);
-            same([...page.doc.querySelectorAll('#book-time option')].map(o => o.value), expected, `${name} ${d}: the times`);
+            same([...page.doc.querySelectorAll('.time-btn')].map(b => b.innerText), expected, `${name} ${d}: the times`);
         }
     }
 });

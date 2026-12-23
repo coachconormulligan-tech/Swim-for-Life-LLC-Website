@@ -303,54 +303,54 @@
                 <h3>Availability Settings</h3>
 
                 {/* ── Pool Management ── */}
-                <div style={{marginBottom: '2rem', background: 'white', borderRadius: '12px', padding: '1.5rem', border: '1px solid #e2e8f0'}}>
+                <div style={{marginBottom: '2rem', background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', border: '1px solid var(--line)'}}>
                     <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem'}}>
-                        <h4 style={{margin: 0, color: '#1e40af'}}>Pool Management</h4>
-                        {!showAddPoolForm && <button onClick={() => setShowAddPoolForm(true)} style={{padding: '0.5rem 1rem', background: '#1e40af', color: 'white', border: 'none', borderRadius: '8px', fontSize: '0.875rem', cursor: 'pointer', fontFamily: 'inherit'}}>+ Add Pool</button>}
+                        <h4 style={{margin: 0, color: 'var(--navy)'}}>Pool Management</h4>
+                        {!showAddPoolForm && <button className="btn btn-primary" onClick={() => setShowAddPoolForm(true)}>+ Add Pool</button>}
                     </div>
 
 
                     {showAddPoolForm && (
-                        <div style={{background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '8px', padding: '1rem', marginBottom: '1rem'}}>
+                        <div style={{background: 'var(--blue-pale)', border: '1px solid var(--blue-line)', borderRadius: 'var(--radius)', padding: '1rem', marginBottom: '1rem'}}>
                             <div style={{display: 'grid', gap: '0.5rem', marginBottom: '0.75rem'}}>
                                 <input type="text" value={newPoolName} onChange={(e) => setNewPoolName(e.target.value)} placeholder="Pool name (e.g. Wood Valley Pool)" className="form-input" style={{margin: 0}} />
                                 <input type="text" value={newPoolAddress} onChange={(e) => setNewPoolAddress(e.target.value)} placeholder="Address (e.g. 123 Main St, Raleigh NC)" className="form-input" style={{margin: 0}} />
                             </div>
                             <div style={{display: 'flex', gap: '0.5rem'}}>
-                                <button onClick={addPool} disabled={!newPoolName.trim()} style={{padding: '0.5rem 1rem', background: newPoolName.trim() ? '#059669' : '#94a3b8', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.875rem', cursor: newPoolName.trim() ? 'pointer' : 'not-allowed', fontFamily: 'inherit'}}>Save Pool</button>
-                                <button onClick={() => { setShowAddPoolForm(false); setNewPoolName(''); setNewPoolAddress(''); }} style={{padding: '0.5rem 1rem', background: '#64748b', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.875rem', cursor: 'pointer', fontFamily: 'inherit'}}>Cancel</button>
+                                <button className="btn btn-primary btn-small" onClick={addPool} disabled={!newPoolName.trim()}>Save Pool</button>
+                                <button className="btn btn-secondary btn-small" onClick={() => { setShowAddPoolForm(false); setNewPoolName(''); setNewPoolAddress(''); }}>Cancel</button>
                             </div>
                         </div>
                     )}
 
                     {(!pools || pools.length === 0) ? (
-                        <p style={{color: '#64748b', fontSize: '0.875rem'}}>No pools added yet. Add a pool above to configure its schedule.</p>
+                        <p style={{color: 'var(--muted)', fontSize: '0.875rem'}}>No pools added yet. Add a pool above to configure its schedule.</p>
                     ) : (
                         <div style={{display: 'grid', gap: '0.5rem'}}>
                             {pools.map(pool => {
                                 const lessonCount = getPoolLessonCount(pool.id);
                                 const isEditingThis = editingPoolId === pool.id;
                                 return (
-                                    <div key={pool.id} style={{padding: '0.75rem 1rem', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px'}}>
+                                    <div key={pool.id} style={{padding: '0.75rem 1rem', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 'var(--radius)'}}>
                                         {isEditingThis ? (
                                             <div style={{display: 'grid', gap: '0.5rem'}}>
                                                 <input type="text" value={editPoolName} onChange={(e) => setEditPoolName(e.target.value)} className="form-input" style={{margin: 0}} placeholder="Pool name" />
                                                 <input type="text" value={editPoolAddress} onChange={(e) => setEditPoolAddress(e.target.value)} className="form-input" style={{margin: 0}} placeholder="Address" />
                                                 <div style={{display: 'flex', gap: '0.5rem'}}>
-                                                    <button onClick={savePoolEdit} style={{padding: '0.375rem 0.75rem', background: '#059669', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}>Save</button>
-                                                    <button onClick={() => setEditingPoolId(null)} style={{padding: '0.375rem 0.75rem', background: '#64748b', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}>Cancel</button>
+                                                    <button className="btn btn-primary btn-small" onClick={savePoolEdit}>Save</button>
+                                                    <button className="btn btn-secondary btn-small" onClick={() => setEditingPoolId(null)}>Cancel</button>
                                                 </div>
                                             </div>
                                         ) : (
                                             <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
                                                 <div>
-                                                    <div style={{fontWeight: 600, color: '#1e293b'}}>{pool.name}</div>
-                                                    {pool.address && <div style={{fontSize: '0.8rem', color: '#64748b'}}>{pool.address}</div>}
-                                                    {lessonCount > 0 && <div style={{fontSize: '0.75rem', color: '#059669', marginTop: '0.25rem'}}>{lessonCount} upcoming lesson{lessonCount !== 1 ? 's' : ''}</div>}
+                                                    <div style={{fontWeight: 600, color: 'var(--ink)'}}>{pool.name}</div>
+                                                    {pool.address && <div style={{fontSize: '0.8rem', color: 'var(--muted)'}}>{pool.address}</div>}
+                                                    {lessonCount > 0 && <div style={{fontSize: '0.75rem', color: 'var(--green)', marginTop: '0.25rem'}}>{lessonCount} upcoming lesson{lessonCount !== 1 ? 's' : ''}</div>}
                                                 </div>
                                                 <div style={{display: 'flex', gap: '0.5rem'}}>
-                                                    <button onClick={() => { setEditingPoolId(pool.id); setEditPoolName(pool.name); setEditPoolAddress(pool.address || ''); }} style={{padding: '0.375rem 0.75rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}>Edit</button>
-                                                    <button onClick={() => { setDeletingPool(pool); setShowDeletePoolConfirm(true); }} style={{padding: '0.375rem 0.75rem', background: '#fee2e2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}>Delete</button>
+                                                    <button className="btn btn-secondary btn-small" onClick={() => { setEditingPoolId(pool.id); setEditPoolName(pool.name); setEditPoolAddress(pool.address || ''); }}>Edit</button>
+                                                    <button className="btn btn-danger-outline btn-small" onClick={() => { setDeletingPool(pool); setShowDeletePoolConfirm(true); }}>Delete</button>
                                                 </div>
                                             </div>
                                         )}
@@ -363,13 +363,13 @@
 
                 {/* ── Pool Selector for Schedule Editing ── */}
                 {pools && pools.length > 0 && (
-                    <div style={{marginBottom: '1.5rem', padding: '1rem 1.25rem', background: '#f0f9ff', borderRadius: '10px', border: '1px solid #bae6fd'}}>
-                        <label style={{fontWeight: 600, color: '#0369a1', marginBottom: '0.5rem', display: 'block'}}>Configure schedule for pool:</label>
+                    <div style={{marginBottom: '1.5rem', padding: '1rem 1.25rem', background: 'var(--blue-pale)', borderRadius: 'var(--radius)', border: '1px solid var(--blue-line)'}}>
+                        <label style={{fontWeight: 600, color: 'var(--navy)', marginBottom: '0.5rem', display: 'block'}}>Configure schedule for pool:</label>
                         <select value={selectedAdminPool} onChange={(e) => { setSelectedAdminPool(e.target.value); setEditingWeekday(null); }} className="form-select" style={{margin: 0}}>
                             <option value="">— Select a pool to configure —</option>
                             {pools.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                         </select>
-                        {!selectedAdminPool && <p style={{fontSize: '0.875rem', color: '#64748b', marginTop: '0.5rem', marginBottom: 0}}>Select a pool above to edit its date window, blocked dates, and available time slots.</p>}
+                        {!selectedAdminPool && <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginTop: '0.5rem', marginBottom: 0}}>Select a pool above to edit its date window, blocked dates, and available time slots.</p>}
                     </div>
                 )}
 
@@ -377,8 +377,8 @@
                 {(selectedAdminPool || !pools || pools.length === 0) && (<>
 
                 <div className="date-window-controls">
-                    <h4>Available Date Window{selectedAdminPool && pools && <span style={{fontWeight: 400, color: '#64748b'}}> — {pools.find(p => p.id === selectedAdminPool)?.name}</span>}</h4>
-                    <p style={{fontSize: '0.875rem', color: '#64748b', marginBottom: '1rem'}}>Set a range of dates when you're available for lessons. Setting a start date will automatically set an end date 3 months later.</p>
+                    <h4>Available Date Window{selectedAdminPool && pools && <span style={{fontWeight: 400, color: 'var(--muted)'}}> — {pools.find(p => p.id === selectedAdminPool)?.name}</span>}</h4>
+                    <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1rem'}}>Set a range of dates when you're available for lessons. Setting a start date will automatically set an end date 3 months later.</p>
                     <div className="date-inputs">
                         <div className="date-input-group"><label>Start Date</label><input type="date" value={effWindowStart} onChange={(e) => handleEffectiveStartDateChange(e.target.value)} /></div>
                         <div className="date-input-group"><label>End Date</label><input type="date" value={effWindowEnd} onChange={(e) => handleEffectiveEndDateChange(e.target.value)} /></div>
@@ -387,7 +387,7 @@
                 </div>
 
                 <div className="admin-calendar-instructions"><strong>How to use:</strong><ul><li><strong>Click a day name</strong> to block/unblock ALL of that weekday within the window</li><li><strong>Click a specific date</strong> to block/unblock it and/or customize its time slots for that date only</li><li>If a day has lessons, you'll be asked to confirm cancellation</li></ul></div>
-                <div className="calendar-container" style={{boxShadow: 'none', border: '1px solid #e2e8f0'}}>
+                <div className="calendar-container" style={{boxShadow: 'none', border: '1px solid var(--line)'}}>
                     <div className="calendar-header"><button onClick={() => setCurrentDate(new Date(year, month - 1, 1))} className="nav-btn"><ChevronLeft /></button><h3>{monthName} {year}</h3><button onClick={() => setCurrentDate(new Date(year, month + 1, 1))} className="nav-btn"><ChevronRight /></button></div>
                     <div className="weekdays">{DAYS.map((day, i) => <div key={day} className={`weekday ${selectedAdminPool ? '' : 'clickable'} ${isWeekdayBlocked(i) ? 'blocked' : ''}`} onClick={() => !selectedAdminPool && toggleBlockedWeekday(i)}>{day}</div>)}</div>
                     <div className="days-grid">
@@ -400,16 +400,16 @@
                             const bookedCount = getActiveLessons(dateKey).length;
                             const hasOverride = Object.prototype.hasOwnProperty.call(effDateOverrides, dateKey);
                             let cn = 'day-cell'; if (isPast) cn += ' past'; if (isSpecBlk) cn += ' admin-blocked'; if (isOutWin) cn += ' blocked';
-                            return <div key={day} onClick={() => !isPast && openDateEditor(year, month, day)} className={cn}><div className="day-number">{day}</div>{!isPast && bookedCount > 0 && <div className="slots-container">{[...Array(bookedCount)].map((_, j) => <div key={j} className="slot-bar booked" />)}</div>}{isSpecBlk && !isPast && <div style={{fontSize: '0.65rem', color: '#dc2626', marginTop: '2px'}}>Blocked</div>}{hasOverride && !isSpecBlk && !isPast && <div style={{fontSize: '0.6rem', color: '#7c3aed', marginTop: '2px', fontWeight: 600}}>Custom</div>}</div>;
+                            return <div key={day} onClick={() => !isPast && openDateEditor(year, month, day)} className={cn}><div className="day-number">{day}</div>{!isPast && bookedCount > 0 && <div className="slots-container">{[...Array(bookedCount)].map((_, j) => <div key={j} className="slot-bar booked" />)}</div>}{isSpecBlk && !isPast && <div style={{fontSize: '0.65rem', color: 'var(--red)', marginTop: '2px'}}>Blocked</div>}{hasOverride && !isSpecBlk && !isPast && <div style={{fontSize: '0.6rem', color: 'var(--violet)', marginTop: '2px', fontWeight: 600}}>Custom</div>}</div>;
                         })}
                     </div>
-                    <div className="legend" style={{marginTop: '1.5rem'}}><div className="legend-item"><div className="legend-box" style={{background: '#fee2e2', borderColor: '#fecaca'}}></div><span>Blocked</span></div><div className="legend-item"><div className="legend-bar" style={{background: '#cbd5e1'}}></div><span>Booked</span></div></div>
+                    <div className="legend" style={{marginTop: '1.5rem'}}><div className="legend-item"><div className="legend-box" style={{background: 'var(--red-light)', borderColor: 'var(--red-line)'}}></div><span>Blocked</span></div><div className="legend-item"><div className="legend-bar" style={{background: 'var(--line-strong)'}}></div><span>Booked</span></div></div>
                 </div>
 
                 {/* Per-Weekday Time Settings */}
-                <div style={{marginTop: '2rem', background: 'white', borderRadius: '12px', padding: '1.5rem', border: '1px solid #e2e8f0'}}>
-                    <h4 style={{margin: '0 0 0.5rem 0', color: '#1e40af'}}>Time Slots by Day</h4>
-                    <p style={{fontSize: '0.875rem', color: '#64748b', marginBottom: '1rem'}}>
+                <div style={{marginTop: '2rem', background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', border: '1px solid var(--line)'}}>
+                    <h4 style={{margin: '0 0 0.5rem 0', color: 'var(--navy)'}}>Time Slots by Day</h4>
+                    <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1rem'}}>
                         Configure which time slots are available for each day of the week, and the order they're offered.
                         The first slot listed is offered first; subsequent slots open when the previous one is booked.
                     </p>
@@ -425,34 +425,33 @@
                             return (
                                 <div key={dayIndex} style={{
                                     padding: '1rem',
-                                    borderRadius: '8px',
-                                    background: isBlocked ? '#fee2e2' : hasNoTimes ? '#fef3c7' : '#f8fafc',
-                                    border: `1px solid ${isBlocked ? '#fecaca' : hasNoTimes ? '#fde68a' : '#e2e8f0'}`,
+                                    borderRadius: 'var(--radius)',
+                                    background: isBlocked ? 'var(--red-light)' : hasNoTimes ? 'var(--amber-light)' : 'var(--surface)',
+                                    border: `1px solid ${isBlocked ? 'var(--red-line)' : hasNoTimes ? 'var(--amber-line)' : 'var(--line)'}`,
                                     opacity: isBlocked ? 0.6 : 1
                                 }}>
                                     <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: isEditing ? '1rem' : 0}}>
                                         <div>
-                                            <span style={{fontWeight: 600, color: isBlocked ? '#dc2626' : hasNoTimes ? '#92400e' : '#1e293b'}}>{dayName}</span>
-                                            {isBlocked && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: '#dc2626'}}>(Blocked)</span>}
-                                            {!isBlocked && hasNoTimes && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: '#92400e'}}>(No times - blocked for booking)</span>}
-                                            {lessonCount > 0 && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: '#059669'}}>• {lessonCount} lesson{lessonCount !== 1 ? 's' : ''} booked</span>}
+                                            <span style={{fontWeight: 600, color: isBlocked ? 'var(--red)' : hasNoTimes ? 'var(--amber)' : 'var(--ink)'}}>{dayName}</span>
+                                            {isBlocked && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--red)'}}>(Blocked)</span>}
+                                            {!isBlocked && hasNoTimes && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--amber)'}}>(No times - blocked for booking)</span>}
+                                            {lessonCount > 0 && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--green)'}}>• {lessonCount} lesson{lessonCount !== 1 ? 's' : ''} booked</span>}
                                         </div>
                                         {!isBlocked && !isEditing && (
                                             <div style={{display: 'flex', alignItems: 'center', gap: '0.75rem'}}>
                                                 {!hasNoTimes && (
-                                                    <span style={{fontSize: '0.875rem', color: '#64748b'}}>
+                                                    <span style={{fontSize: '0.875rem', color: 'var(--muted)'}}>
                                                         {currentTimes.length} slot{currentTimes.length !== 1 ? 's' : ''}: {currentTimes.slice(0, 3).join(', ')}{currentTimes.length > 3 ? '...' : ''}
                                                     </span>
                                                 )}
-                                                <button
+                                                <button className="btn btn-secondary btn-small"
                                                     onClick={() => handleEditClick(dayIndex, currentTimes)}
-                                                    style={{padding: '0.375rem 0.75rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                 >Edit</button>
                                             </div>
                                         )}
                                         {!isBlocked && isEditing && (
                                             <div style={{display: 'flex', gap: '0.5rem'}}>
-                                                <button
+                                                <button className="btn btn-primary btn-small"
                                                     onClick={() => {
                                                         if (selectedAdminPool) {
                                                             const newWts = { ...effWeekdayTimes, [dayIndex]: tempTimes };
@@ -466,11 +465,9 @@
                                                         }
                                                         setEditingWeekday(null);
                                                     }}
-                                                    style={{padding: '0.375rem 0.75rem', background: '#059669', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                 >Save</button>
-                                                <button
+                                                <button className="btn btn-secondary btn-small"
                                                     onClick={() => setEditingWeekday(null)}
-                                                    style={{padding: '0.375rem 0.75rem', background: '#64748b', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}
                                                 >Cancel</button>
                                             </div>
                                         )}
@@ -478,26 +475,26 @@
 
                                     {!isBlocked && isEditing && (
                                         <div>
-                                            <p style={{fontSize: '0.75rem', color: '#64748b', marginBottom: '0.75rem'}}>
+                                            <p style={{fontSize: '0.75rem', color: 'var(--muted)', marginBottom: '0.75rem'}}>
                                                 The first slot is offered first, then the next when it's booked, and so on.
                                             </p>
 
                                             {/* Current selected times - orderable list */}
                                             <div style={{marginBottom: '1rem'}}>
-                                                <label style={{fontSize: '0.75rem', fontWeight: 500, color: '#475569', marginBottom: '0.5rem', display: 'block'}}>Selected Times (in order):</label>
+                                                <label style={{fontSize: '0.75rem', fontWeight: 500, color: 'var(--text)', marginBottom: '0.5rem', display: 'block'}}>Selected Times (in order):</label>
                                                 {tempTimes.length === 0 ? (
-                                                    <p style={{fontSize: '0.75rem', color: '#94a3b8', fontStyle: 'italic'}}>No times selected. Add times below.</p>
+                                                    <p style={{fontSize: '0.75rem', color: 'var(--faint)', fontStyle: 'italic'}}>No times selected. Add times below.</p>
                                                 ) : (
                                                     <div style={{display: 'flex', flexWrap: 'wrap', gap: '0.5rem'}}>
                                                         {tempTimes.map((time, idx) => (
-                                                            <div key={time} style={{display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.375rem 0.5rem', background: '#dbeafe', borderRadius: '6px', fontSize: '0.75rem', color: '#1e40af'}}>
-                                                                <span style={{fontWeight: 600, color: '#64748b', marginRight: '0.25rem'}}>{idx + 1}.</span>
+                                                            <div key={time} style={{display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.375rem 0.5rem', background: 'var(--blue-light)', borderRadius: 'var(--radius)', fontSize: '0.75rem', color: 'var(--navy)'}}>
+                                                                <span style={{fontWeight: 600, color: 'var(--muted)', marginRight: '0.25rem'}}>{idx + 1}.</span>
                                                                 {time}
                                                                 <div style={{display: 'flex', flexDirection: 'column', marginLeft: '0.25rem'}}>
                                                                     {idx > 0 && <button onClick={() => { const t=[...tempTimes]; [t[idx],t[idx-1]]=[t[idx-1],t[idx]]; setTempTimes(t); }} style={{background:'none',border:'none',cursor:'pointer',padding:0,lineHeight:1,fontSize:'0.625rem'}}>▲</button>}
                                                                     {idx < tempTimes.length - 1 && <button onClick={() => { const t=[...tempTimes]; [t[idx],t[idx+1]]=[t[idx+1],t[idx]]; setTempTimes(t); }} style={{background:'none',border:'none',cursor:'pointer',padding:0,lineHeight:1,fontSize:'0.625rem'}}>▼</button>}
                                                                 </div>
-                                                                <button onClick={() => setTempTimes(tempTimes.filter(t => t !== time))} style={{background:'none',border:'none',cursor:'pointer',color:'#dc2626',fontWeight:'bold',marginLeft:'0.25rem',fontSize:'0.875rem'}}>×</button>
+                                                                <button onClick={() => setTempTimes(tempTimes.filter(t => t !== time))} style={{background:'none',border:'none',cursor:'pointer',color:'var(--red)',fontWeight:'bold',marginLeft:'0.25rem',fontSize:'0.875rem'}}>×</button>
                                                             </div>
                                                         ))}
                                                     </div>
@@ -506,18 +503,18 @@
 
                                             {/* Available times to add */}
                                             <div>
-                                                <label style={{fontSize: '0.75rem', fontWeight: 500, color: '#475569', marginBottom: '0.5rem', display: 'block'}}>Available Times (click to add):</label>
+                                                <label style={{fontSize: '0.75rem', fontWeight: 500, color: 'var(--text)', marginBottom: '0.5rem', display: 'block'}}>Available Times (click to add):</label>
                                                 <div style={{display: 'flex', flexWrap: 'wrap', gap: '0.375rem'}}>
                                                     {ALL_LESSON_TIMES.filter(t => !tempTimes.includes(t)).map(time => (
-                                                        <button key={time} onClick={() => setTempTimes([...tempTimes, time])} style={{padding: '0.375rem 0.625rem', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', color: '#475569', fontFamily: 'inherit'}}>{time}</button>
+                                                        <button className="btn btn-secondary btn-small" key={time} onClick={() => setTempTimes([...tempTimes, time])}>{time}</button>
                                                     ))}
                                                 </div>
                                             </div>
 
                                             {/* Quick actions */}
-                                            <div style={{marginTop: '1rem', paddingTop: '0.75rem', borderTop: '1px solid #e2e8f0', display: 'flex', gap: '0.5rem', flexWrap: 'wrap'}}>
-                                                <button onClick={() => setTempTimes([...DEFAULT_LESSON_TIMES])} style={{padding: '0.375rem 0.625rem', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}>Reset to Default</button>
-                                                <button onClick={() => setTempTimes([])} style={{padding: '0.375rem 0.625rem', background: '#fee2e2', border: '1px solid #fecaca', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', color: '#dc2626', fontFamily: 'inherit'}}>Clear All</button>
+                                            <div style={{marginTop: '1rem', paddingTop: '0.75rem', borderTop: '1px solid var(--line)', display: 'flex', gap: '0.5rem', flexWrap: 'wrap'}}>
+                                                <button className="btn btn-secondary btn-small" onClick={() => setTempTimes([...DEFAULT_LESSON_TIMES])}>Reset to Default</button>
+                                                <button className="btn btn-danger-outline btn-small" onClick={() => setTempTimes([])}>Clear All</button>
                                             </div>
                                         </div>
                                     )}
@@ -535,10 +532,10 @@
                         <div className="modal">
                             <h4 className="warning">⚠️ Existing Lessons Found</h4>
                             <p>There {lessonsOnPendingDay === 1 ? 'is' : 'are'} <strong>{lessonsOnPendingDay} lesson{lessonsOnPendingDay !== 1 ? 's' : ''}</strong> already scheduled on {DAYS[pendingEditDay]}s{selectedAdminPool && pools && ` at ${pools.find(p => p.id === selectedAdminPool)?.name}`}.</p>
-                            <p style={{fontSize: '0.875rem', color: '#64748b', marginTop: '0.75rem'}}>
+                            <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginTop: '0.75rem'}}>
                                 Changing the time slots may cause conflicts with existing bookings. If you remove a time slot that has an active lesson, customers may not see their booking correctly.
                             </p>
-                            <div style={{background: '#fef3c7', padding: '0.75rem', borderRadius: '8px', marginTop: '1rem', fontSize: '0.875rem', color: '#92400e'}}>
+                            <div style={{background: 'var(--amber-light)', padding: '0.75rem', borderRadius: 'var(--radius)', marginTop: '1rem', fontSize: '0.875rem', color: 'var(--amber)'}}>
                                 <strong>Recommendation:</strong> Only add new time slots or reorder existing ones. Avoid removing time slots that may have active bookings.
                             </div>
                             <div className="btn-row" style={{marginTop: '1.5rem'}}>
@@ -558,31 +555,31 @@
                     return (
                         <div className="modal-overlay">
                             <div className="modal" style={{maxWidth: '560px'}}>
-                                <h4 style={{color: '#1e40af', margin: 0}}>Edit {dateLabel}</h4>
+                                <h4 style={{color: 'var(--navy)', margin: 0}}>Edit {dateLabel}</h4>
                                 {lessonsOnDate.length > 0 && (
-                                    <div style={{background: '#fef3c7', border: '1px solid #fde68a', borderRadius: '8px', padding: '0.5rem 0.75rem', marginTop: '0.75rem', fontSize: '0.8rem', color: '#92400e'}}>
+                                    <div style={{background: 'var(--amber-light)', border: '1px solid var(--amber-line)', borderRadius: 'var(--radius)', padding: '0.5rem 0.75rem', marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--amber)'}}>
                                         {lessonsOnDate.length} lesson{lessonsOnDate.length !== 1 ? 's' : ''} booked on this date. Removing a time slot with an active booking may cause issues.
                                     </div>
                                 )}
 
-                                <div style={{marginTop: '1rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0'}}>
+                                <div style={{marginTop: '1rem', padding: '0.75rem', background: 'var(--surface)', borderRadius: 'var(--radius)', border: '1px solid var(--line)'}}>
                                     <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', cursor: 'pointer'}}>
                                         <input type="checkbox" checked={dateEditBlocked} onChange={(e) => setDateEditBlocked(e.target.checked)} />
-                                        <span style={{fontWeight: 600, color: '#1e293b'}}>Block this date entirely</span>
+                                        <span style={{fontWeight: 600, color: 'var(--ink)'}}>Block this date entirely</span>
                                     </label>
-                                    <p style={{fontSize: '0.75rem', color: '#64748b', margin: '0.25rem 0 0 1.5rem'}}>No bookings will be allowed on this day.</p>
+                                    <p style={{fontSize: '0.75rem', color: 'var(--muted)', margin: '0.25rem 0 0 1.5rem'}}>No bookings will be allowed on this day.</p>
                                 </div>
 
-                                <div style={{marginTop: '0.75rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', opacity: dateEditBlocked ? 0.5 : 1}}>
+                                <div style={{marginTop: '0.75rem', padding: '0.75rem', background: 'var(--surface)', borderRadius: 'var(--radius)', border: '1px solid var(--line)', opacity: dateEditBlocked ? 0.5 : 1}}>
                                     <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', cursor: dateEditBlocked ? 'not-allowed' : 'pointer'}}>
                                         <input type="checkbox" disabled={dateEditBlocked} checked={dateEditCustomize} onChange={(e) => {
                                             const on = e.target.checked;
                                             setDateEditCustomize(on);
                                             if (on && dateEditTimes.length === 0) setDateEditTimes([...weekdayDefault]);
                                         }} />
-                                        <span style={{fontWeight: 600, color: '#1e293b'}}>Customize time slots for this date only</span>
+                                        <span style={{fontWeight: 600, color: 'var(--ink)'}}>Customize time slots for this date only</span>
                                     </label>
-                                    <p style={{fontSize: '0.75rem', color: '#64748b', margin: '0.25rem 0 0.5rem 1.5rem'}}>
+                                    <p style={{fontSize: '0.75rem', color: 'var(--muted)', margin: '0.25rem 0 0.5rem 1.5rem'}}>
                                         {dateEditCustomize
                                             ? `Overriding the weekday default (${weekdayDefault.length} slot${weekdayDefault.length !== 1 ? 's' : ''}).`
                                             : `Using the weekday default: ${weekdayDefault.length > 0 ? weekdayDefault.join(', ') : 'No slots'}.`}
@@ -590,35 +587,35 @@
 
                                     {dateEditCustomize && !dateEditBlocked && (
                                         <div style={{marginTop: '0.5rem'}}>
-                                            <label style={{fontSize: '0.75rem', fontWeight: 500, color: '#475569', marginBottom: '0.5rem', display: 'block'}}>Selected Times (in order):</label>
+                                            <label style={{fontSize: '0.75rem', fontWeight: 500, color: 'var(--text)', marginBottom: '0.5rem', display: 'block'}}>Selected Times (in order):</label>
                                             {dateEditTimes.length === 0 ? (
-                                                <p style={{fontSize: '0.75rem', color: '#94a3b8', fontStyle: 'italic'}}>No times selected — this date will be blocked.</p>
+                                                <p style={{fontSize: '0.75rem', color: 'var(--faint)', fontStyle: 'italic'}}>No times selected — this date will be blocked.</p>
                                             ) : (
                                                 <div style={{display: 'flex', flexWrap: 'wrap', gap: '0.5rem'}}>
                                                     {dateEditTimes.map((time, idx) => (
-                                                        <div key={time} style={{display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.375rem 0.5rem', background: '#dbeafe', borderRadius: '6px', fontSize: '0.75rem', color: '#1e40af'}}>
-                                                            <span style={{fontWeight: 600, color: '#64748b', marginRight: '0.25rem'}}>{idx + 1}.</span>
+                                                        <div key={time} style={{display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.375rem 0.5rem', background: 'var(--blue-light)', borderRadius: 'var(--radius)', fontSize: '0.75rem', color: 'var(--navy)'}}>
+                                                            <span style={{fontWeight: 600, color: 'var(--muted)', marginRight: '0.25rem'}}>{idx + 1}.</span>
                                                             {time}
                                                             <div style={{display: 'flex', flexDirection: 'column', marginLeft: '0.25rem'}}>
                                                                 {idx > 0 && <button onClick={() => { const t=[...dateEditTimes]; [t[idx],t[idx-1]]=[t[idx-1],t[idx]]; setDateEditTimes(t); }} style={{background:'none',border:'none',cursor:'pointer',padding:0,lineHeight:1,fontSize:'0.625rem'}}>▲</button>}
                                                                 {idx < dateEditTimes.length - 1 && <button onClick={() => { const t=[...dateEditTimes]; [t[idx],t[idx+1]]=[t[idx+1],t[idx]]; setDateEditTimes(t); }} style={{background:'none',border:'none',cursor:'pointer',padding:0,lineHeight:1,fontSize:'0.625rem'}}>▼</button>}
                                                             </div>
-                                                            <button onClick={() => setDateEditTimes(dateEditTimes.filter(t => t !== time))} style={{background:'none',border:'none',cursor:'pointer',color:'#dc2626',fontWeight:'bold',marginLeft:'0.25rem',fontSize:'0.875rem'}}>×</button>
+                                                            <button onClick={() => setDateEditTimes(dateEditTimes.filter(t => t !== time))} style={{background:'none',border:'none',cursor:'pointer',color:'var(--red)',fontWeight:'bold',marginLeft:'0.25rem',fontSize:'0.875rem'}}>×</button>
                                                         </div>
                                                     ))}
                                                 </div>
                                             )}
 
-                                            <label style={{fontSize: '0.75rem', fontWeight: 500, color: '#475569', margin: '0.75rem 0 0.5rem', display: 'block'}}>Available Times (click to add):</label>
+                                            <label style={{fontSize: '0.75rem', fontWeight: 500, color: 'var(--text)', margin: '0.75rem 0 0.5rem', display: 'block'}}>Available Times (click to add):</label>
                                             <div style={{display: 'flex', flexWrap: 'wrap', gap: '0.375rem'}}>
                                                 {ALL_LESSON_TIMES.filter(t => !dateEditTimes.includes(t)).map(time => (
-                                                    <button key={time} onClick={() => setDateEditTimes([...dateEditTimes, time])} style={{padding: '0.375rem 0.625rem', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', color: '#475569', fontFamily: 'inherit'}}>{time}</button>
+                                                    <button className="btn btn-secondary btn-small" key={time} onClick={() => setDateEditTimes([...dateEditTimes, time])}>{time}</button>
                                                 ))}
                                             </div>
 
                                             <div style={{marginTop: '0.75rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap'}}>
-                                                <button onClick={() => setDateEditTimes([...weekdayDefault])} style={{padding: '0.375rem 0.625rem', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', fontFamily: 'inherit'}}>Use Weekday Default</button>
-                                                <button onClick={() => setDateEditTimes([])} style={{padding: '0.375rem 0.625rem', background: '#fee2e2', border: '1px solid #fecaca', borderRadius: '6px', fontSize: '0.75rem', cursor: 'pointer', color: '#dc2626', fontFamily: 'inherit'}}>Clear All</button>
+                                                <button className="btn btn-secondary btn-small" onClick={() => setDateEditTimes([...weekdayDefault])}>Use Weekday Default</button>
+                                                <button className="btn btn-danger-outline btn-small" onClick={() => setDateEditTimes([])}>Clear All</button>
                                             </div>
                                         </div>
                                     )}
@@ -640,7 +637,7 @@
                             <h4 className="danger">Delete Pool</h4>
                             <p>Are you sure you want to delete <strong>{deletingPool.name}</strong>?</p>
                             {getPoolLessonCount(deletingPool.id) > 0 && (
-                                <p style={{color: '#dc2626', fontWeight: 500, marginTop: '0.5rem'}}>
+                                <p style={{color: 'var(--red)', fontWeight: 500, marginTop: '0.5rem'}}>
                                     Warning: This pool has {getPoolLessonCount(deletingPool.id)} upcoming lesson(s). Those lessons will remain in the system but will no longer be associated with a pool.
                                 </p>
                             )}

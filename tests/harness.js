@@ -270,6 +270,7 @@ const runTests = async () => {
     });
     for (const { name, run } of safe ? tests : []) {
         localStorage.clear();
+        sessionStorage.clear();
         world = window.world = newWorld();
         await attempt(name, async () => {
             await run();

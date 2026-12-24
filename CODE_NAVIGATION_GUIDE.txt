@@ -18,7 +18,7 @@ SwimLessonCalendar.js   - Customer-facing booking calendar component
 LessonsPage.js      - The separate page (?lessons) where a family sees, reschedules and cancels lessons
 build.js            - Compiles the site for publishing, so visitors' browsers don't have to
 tests/              - Automatic tests (see TESTS at the end)
-backup/             - The nightly backup and how to restore from it (see BACKUPS at the end)
+backup/             - The nightly backup, how to restore from it, and the day-before reminder emails (see BACKUPS at the end)
 .github/workflows/publish.yml - Tells GitHub to run build.js, then the tests, then publish, after every push to main
 
 Opened on this computer, the site still compiles in the browser, so nothing needs to be
@@ -237,9 +237,13 @@ changing it in tests/ too. They don't check how emails look, and
 can't tell whether the live rules are the same as firestore.rules.
 
 ================================================================================
-BACKUPS (backup/)
+BACKUPS AND REMINDERS (backup/)
 ================================================================================
 A script in Coach Conor's Google account saves every booking to his private Google Drive each
 night. It is not part of the website. backup/README.txt has the setup and restore steps.
 A new Firestore collection has to be added to COLLECTIONS in backup/Backup.gs, and pasted in at
 script.google.com, to be backed up.
+The same Google project sends reminder emails the afternoon before a lesson. Their wording and
+design are in backup/Reminders.gs, not emails.js. A change to the design in email-template.html, to
+what to bring, or to how families are marked or connected needs the same change there, pasted in at
+script.google.com.

@@ -1,5 +1,5 @@
 ================================================================
-BACKUPS - Swim for Life
+BACKUPS AND REMINDERS - Swim for Life
 ================================================================
 Every night between 3 and 4 AM, a script in Coach Conor's Google account saves a copy of every
 booking to the folder "Swim for Life backups" in his Google Drive. It costs nothing.
@@ -11,9 +11,13 @@ booking to the folder "Swim for Life backups" in his Google Drive. It costs noth
   Private       the backups hold children's names and birthdays and parents' contact details.
                 Never share the folder, and never put a backup in this repository, which is public.
 
-Backup.gs        the script. This is a reference copy: the one that runs is at script.google.com.
+Each afternoon the same Google project can also email reminders about the next day's lessons. See
+REMINDERS below.
+
+Backup.gs        the backup. This is a reference copy: the one that runs is at script.google.com.
+Reminders.gs     the reminder emails. Also a reference copy.
 appsscript.json  the script's settings, including the permissions it asks for
-test.js          tests, with a pretend database. How to run them is at the top of the file.
+test.js          tests for both, with a pretend database. How to run them is at the top of the file.
 
 ================================================================
 SETTING IT UP (once)
@@ -33,6 +37,44 @@ SETTING IT UP (once)
 If setUp says "The database refused (403)", the Google account needs access to the database. In
 the Firebase console, open the project swim-team-data-f8300 and look at Project settings > Users
 and permissions: coach.conor.mulligan@gmail.com should be an Owner.
+
+================================================================
+REMINDERS
+================================================================
+Between 4 and 5 PM, each parent with a lesson the next day gets one email listing all of the
+family's lessons for that day. Coach Conor then gets one with the full schedule, who was reminded,
+and anyone who couldn't be. Cancelled lessons are left out. With no lessons, nobody gets an email.
+
+  Families    parents get the lessons they booked. Two parents get each other's too once their
+              swimmers are marked as family and their private pages are connected (Students tab).
+  Never twice each reminder is written down just before it is sent and is never tried again. If
+              one fails, Coach Conor's email says who to call or text.
+  Limit       Google lets this account's scripts email 100 people a day, previews included. A full
+              day is about 18 families and Coach Conor.
+  Backups     reminders run on their own schedule, so a problem with them can't stop the backup.
+  Late ones   a lesson booked or changed after the reminders go out gets only its usual email.
+
+Turning them on (once). The backup has to be set up first, and doesn't need to be pasted again.
+ 1. In a browser signed in ONLY as coach.conor.mulligan@gmail.com, open script.google.com and open
+    "Swim for Life backups".
+ 2. Next to Files, click + and choose Script. Name it Reminders (Google adds the .gs).
+ 3. Delete what is in the new file, paste in all of Reminders.gs, and save. Leave Code.gs and
+    appsscript.json as they are.
+ 4. With Reminders.gs open, choose previewReminders in the list of functions and click Run. If
+    Google asks for permission, allow it.
+ 5. Read the emails it sends. They go ONLY to coach.conor.mulligan@gmail.com, and each subject
+    says which parent it would go to. They show the next day that has lessons or, if none are
+    coming up, the last day that had any. To choose the day, put it between the quotes near the
+    top, such as const PREVIEW_DATE = '2027-06-16'; then save and run it again.
+ 6. If they look right, choose startReminders and click Run. The log should say "Reminders are on."
+
+Turning them off: choose stopReminders and click Run. The nightly backup stays on.
+
+Changing the wording: edit Reminders.gs here, run the tests, then paste it in again as in step 3,
+save, and run previewReminders. Reminders that are on stay on, using the new wording.
+
+Working?  On any day before lessons, Coach Conor's schedule email should arrive by about 5 PM. If
+          it doesn't, look at Executions (the list icon on the left at script.google.com).
 
 ================================================================
 RESTORING LESSONS

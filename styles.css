@@ -374,6 +374,20 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
 .contact-buttons, .show-all { display: none; }
 .reset-section { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--line-strong); color: var(--muted); font-size: 0.875rem; }
 
+/* What each family owes, on Past Lessons */
+.balances { margin-bottom: 1.5rem; padding: 1.5rem; background: white; border-radius: var(--radius-card); box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05); color: var(--text); }
+.balances h3 { margin-bottom: 0.5rem; font-family: 'Playfair Display', serif; color: var(--navy); }
+.balance { padding: 1rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.balance:last-child { padding-bottom: 0; }
+.balance-head { display: flex; justify-content: space-between; gap: 1rem; }
+.balance h4 { color: var(--ink); }
+.balance-owed { font-size: 1.35rem; font-weight: 700; color: var(--amber); }
+.balance summary { padding: 0.5rem 0; color: var(--navy); cursor: pointer; }
+.balance ul { padding: 0 0 0.75rem 1.25rem; font-size: 0.9rem; line-height: 1.7; }
+.balance-actions, .balance-actions div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.balance-actions > div { column-gap: 1.5rem; }
+.balance-actions .btn-due { margin-left: auto; }
+
 /* Lessons as cards: on a phone each row of the table is a card, and the lessons come before the
    totals and exports. */
 @media (max-width: 700px) {
@@ -386,6 +400,7 @@ button.day-cell { display: flex; flex-direction: column; align-items: stretch; j
     .lessons-tab { display: flex; flex-direction: column; }
     .lessons-tools { display: contents; }
     .hide-cancelled { order: 1; margin-bottom: 0.75rem; }
+    .balances { padding: 1rem; }
     .lesson-list { order: 2; margin-bottom: 1.5rem; }
     .lessons-tab .admin-stats { order: 3; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin-bottom: 1rem; }
     .lessons-tab .stat-card { padding: 0.9rem 1rem; }

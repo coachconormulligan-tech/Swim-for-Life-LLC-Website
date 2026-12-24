@@ -141,7 +141,12 @@ COMMON EDIT SCENARIOS
    - Student data aggregation: App.js (getAllStudents)
    - Student notes: App.js (updateStudentNote)
 
-7. EMAIL NOTIFICATIONS
+7. WHAT EACH FAMILY OWES (Past Lessons tab)
+   - Who owes and how much: App.js (getBalances). A lesson is filed under the parent who booked
+     it. Parents share a balance only if their swimmers are marked as family on the Students tab
+   - The wording of the text or email: App.js (balanceMessage)
+
+8. EMAIL NOTIFICATIONS
    - EmailJS setup: firebase-config.js
    - Send function: SwimLessonCalendar.js (sendBookingEmails)
 

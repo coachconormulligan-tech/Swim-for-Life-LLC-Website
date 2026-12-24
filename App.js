@@ -1200,19 +1200,19 @@
             if (completedLessons.length === 0) { alert(`No completed lessons found for ${selectedRevenueYear}.`); return; }
             const rows = [];
             completedLessons.forEach(l => {
-                const addRow = (swimmerName) => {
+                // Each swimmer gets a row, so they share the price and the column adds up correctly.
+                const swimmers = [l.swimmer1Name, l.swimmer2Name].filter(Boolean);
+                swimmers.forEach(swimmerName => {
                     rows.push({
                         'Date': l.date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
                         'Time': l.time,
                         'Type': l.lessonType === 'group' ? 'Group' : 'Private',
                         'Swimmer': swimmerName,
                         'Parent': l.parentName || '',
-                        'Price': l.price || 0,
+                        'Price': (l.price || 0) / swimmers.length,
                         'Date of Payment': ''
                     });
-                };
-                if (l.swimmer1Name) addRow(l.swimmer1Name);
-                if (l.swimmer2Name) addRow(l.swimmer2Name);
+                });
             });
             const ws = XLSX.utils.json_to_sheet(rows);
             // Set column widths
@@ -1658,6 +1658,72 @@ END:VEVENT
             connect(everyone, marksWith(everyone, family));
         };
 
+        // ---- What each family owes, on the Past Lessons tab ----
+        // The person who booked a lesson owes for it, so a lesson is filed under that parent's email.
+        // Parents are put together only where Coach Conor marked the swimmers as family, because two
+        // children can have the same name. Largest balance first.
+        const getBalances = (pastLessons) => {
+            const everyone = getAllStudents(), families = {};
+            const owing = pastLessons.filter(l => !l.isCancelled && !l.isPaid && l.price > 0);
+            owing.sort((a, b) => a.date - b.date || compareTimes(a.time, b.time)).forEach(l => {
+                const names = [l.swimmer1Name, l.swimmer2Name].filter(Boolean).map(n => n.trim());
+                const email = (l.email || '').toLowerCase().trim(), parentName = (l.parentName || '').trim() || names.join(' and ') || 'No name';
+                const found = names.map(name => email ? familyOf({ name, parents: [{ email }] }, everyone) : familyMarks[name.toLowerCase()]).filter(Boolean);
+                const usual = email ? emailFamily(email) : `parent:${parentName.toLowerCase()}`;
+                const key = found.length === 0 || found.includes(usual) ? usual : found[0];
+                const family = families[key] = families[key] || { key, owed: 0, lessons: [], swimmers: [], payers: {} };
+                const payerKey = email || parentName.toLowerCase();
+                const payer = family.payers[payerKey] = family.payers[payerKey] || { key: payerKey, name: parentName, email, phone: '', owed: 0, lessons: [] };
+                payer.phone = l.phone || payer.phone; // the latest one
+                [family, payer].forEach(x => { x.owed += l.price; x.lessons.push(l); });
+                names.forEach(n => { if (!family.swimmers.some(s => s.toLowerCase() === n.toLowerCase())) family.swimmers.push(n); });
+            });
+            return Object.values(families).map(f => ({ ...f, payers: Object.values(f.payers).sort((a, b) => b.owed - a.owed) }))
+                .sort((a, b) => b.owed - a.owed || a.payers[0].name.localeCompare(b.payers[0].name));
+        };
+        const markAllPaid = (family) => {
+            const count = family.lessons.length;
+            if (!paidLessons || !confirm(`Mark ${count === 1 ? '1 lesson' : `${count} lessons`} ($${family.owed}) as paid for ${listOf(family.payers.map(p => p.name))}?`)) return;
+            const newPaid = new Set([...paidLessons, ...family.lessons.map(l => l.id)]);
+            setPaidLessons(newPaid);
+            savePaid(newPaid);
+        };
+        const listOf = (items) => items.length < 3 ? items.join(' and ') : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+        // 'June 7', with the year if it isn't this one
+        const dayOf = (date) => date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+        const daysOf = (lessons) => { const [first, last] = [lessons[0], lessons[lessons.length - 1]].map(l => dayOf(l.date)); return first === last ? `on ${first}` : `from ${first} to ${last}`; };
+        // Only fills in a message on Coach Conor's phone or computer. He sends it himself.
+        const balanceMessage = ({ name, owed, lessons }) => `Hi ${splitName(name).first}, this is Coach Conor from Swim for Life. You have a balance of $${owed} for ${lessons.length === 1 ? 'a swim lesson' : `${lessons.length} swim lessons`} ${daysOf(lessons)}. You can pay by cash, check, or Zelle. Thank you!`;
+        const balanceList = (pastLessons) => {
+            if (!paidLessons || !familyMarks || !pastLessons.some(l => !l.isCancelled)) return null; // until payments load, everyone would seem to owe
+            const families = getBalances(pastLessons);
+            return (
+                <section className="balances" aria-labelledby="balances-title">
+                    <h3 id="balances-title">Who Still Owes</h3>
+                    {families.length === 0 ? <p>Everyone is paid up.</p> : families.map(f => (
+                        <div className="balance" key={f.key}>
+                            <div className="balance-head">
+                                <div><h4>{listOf(f.payers.map(p => p.name))}</h4><p>{listOf(f.swimmers)}</p></div>
+                                <div className="balance-owed">${f.owed}</div>
+                            </div>
+                            <details>
+                                <summary>{f.lessons.length === 1 ? '1 lesson' : `${f.lessons.length} lessons`} {daysOf(f.lessons)}</summary>
+                                <ul>{f.lessons.map(l => <li key={l.id}>{dayOf(l.date)}, {l.time}: {listOf([l.swimmer1Name, l.swimmer2Name].filter(Boolean))}, ${l.price}</li>)}</ul>
+                            </details>
+                            <div className="balance-actions">
+                                <div>{f.payers.map(p => <div key={p.key}>
+                                    {f.payers.length > 1 && <span>{p.name}: ${p.owed}</span>}
+                                    {p.phone && <a className="btn btn-secondary btn-small" href={`sms:${callNumber(p.phone)}?body=${encodeURIComponent(balanceMessage(p))}`} aria-label={`Text ${p.name} about this balance`}>Text</a>}
+                                    {p.email && <a className="btn btn-secondary btn-small" href={`mailto:${mailAddress(p.email)}?subject=${encodeURIComponent('Swim lesson balance')}&body=${encodeURIComponent(balanceMessage(p))}`} aria-label={`Email ${p.name} about this balance`}>Email</a>}
+                                </div>)}</div>
+                                <button type="button" className="btn btn-small btn-due" onClick={() => markAllPaid(f)}>Mark all paid</button>
+                            </div>
+                        </div>
+                    ))}
+                </section>
+            );
+        };
+
         const updateStudentNote = (studentKey, note) => {
             const newNotes = { ...studentNotes, [studentKey]: note };
             setStudentNotes(newNotes);
@@ -1704,13 +1770,16 @@ END:VEVENT
             );
         }
 
+        // For links that call, text or email someone
+        const callNumber = (phone) => { const digits = phone.replace(/\D/g, ''); return digits.length === 10 ? `+1${digits}` : `+${digits}`; };
+        const mailAddress = (email) => encodeURIComponent(email).replace('%40', '@');
+
         // The Upcoming and Past lists: a table on a computer, and one card per lesson on a phone
         // (see "Lessons as cards" in styles.css), which shows the first ten until asked for more.
         const lessonList = (lessons, emptyText, isPast) => {
             const age = (birthday) => birthday ? ` (${calculateAge(birthday)})` : '';
             const today = new Date(); today.setHours(0, 0, 0, 0);
             const daysAway = (date) => Math.round((date - today) / 86400000);
-            const callNumber = (phone) => { const digits = phone.replace(/\D/g, ''); return digits.length === 10 ? `+1${digits}` : `+${digits}`; };
             return (
                 <div className={`lesson-list ${showAllLessons ? '' : 'first-ten'}`}>
                     <table className="lessons-table">
@@ -1735,7 +1804,7 @@ END:VEVENT
                                             {(email || phone) && <div className="contact-buttons">
                                                 {phone && <a className="btn btn-secondary btn-small" href={`tel:${callNumber(phone)}`} aria-label={`Call ${who}`}>Call</a>}
                                                 {phone && <a className="btn btn-secondary btn-small" href={`sms:${callNumber(phone)}`} aria-label={`Text ${who}`}>Text</a>}
-                                                {email && <a className="btn btn-secondary btn-small" href={`mailto:${encodeURIComponent(email).replace('%40', '@')}`} aria-label={`Email ${who}`}>Email</a>}
+                                                {email && <a className="btn btn-secondary btn-small" href={`mailto:${mailAddress(email)}`} aria-label={`Email ${who}`}>Email</a>}
                                             </div>}
                                         </td>
                                         <td className="cell-price">${lesson.price || 0}</td>
@@ -1836,6 +1905,7 @@ END:VEVENT
                                     <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--green-light) 0%, var(--green-light) 100%)', border: '1px solid var(--green-line)'}}><h4 style={{color: 'var(--green)'}}>Collected</h4><div className="stat-value" style={{color: 'var(--green)'}}>${pastLessons.filter(l => !l.isCancelled && l.isPaid).reduce((sum, l) => sum + (l.price || 0), 0)}</div></div>
                                     <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--amber-light) 0%, var(--amber-light) 100%)', border: '1px solid var(--amber-mid)'}}><h4 style={{color: 'var(--amber)'}}>Still Owed</h4><div className="stat-value" style={{color: 'var(--amber)'}}>${pastOwed}</div></div>
                                 </div>
+                                {balanceList(pastLessons)}
                                 <div className="lessons-tools">
                                     <div className="hide-cancelled">
                                         <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.875rem', color: 'var(--text)'}}>

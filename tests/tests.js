@@ -472,6 +472,101 @@ test('A blocked or slow reCAPTCHA never keeps the site waiting', async () => {
     same(await blocked, 'went ahead without it', 'When the browser blocks reCAPTCHA:');
 });
 
+// ---- The completed lessons spreadsheet -------------------------------------------------------
+test('Prices in the completed lessons spreadsheet add up to what was charged', async () => {
+    putLesson({ month: 5, day: 24, time: '4:00 PM', price: 40, id: 'one' });
+    putLesson({ month: 5, day: 25, time: '4:00 PM', price: 70, id: 'two', lessonType: 'group', swimmer2Name: 'Max Jones' });
+    putLesson({ month: 5, day: 26, time: '4:00 PM', price: 70, id: 'unnamed', lessonType: 'group', swimmer2Name: '' });
+    putLesson({ month: 5, day: 27, time: '4:00 PM', price: 40, id: 'cancelled', cancelled: true });
+    world.admin = true;
+    const page = await Page.open('?admin');
+    let rows; // in place of the Excel library, which comes from the internet
+    page.window.XLSX = { utils: { json_to_sheet: (r) => { rows = r; return {}; }, book_new: () => ({}), book_append_sheet() {} }, writeFile() {} };
+    await page.click('Past Lessons');
+    await until(() => lessonRows(page).some(r => r.includes('Max')), 'the past lessons');
+    await page.click('Upcoming Lessons');
+    await page.click('Export Completed (2027)');
+    await until(() => rows, 'the spreadsheet');
+    same(rows.map(r => [r.Swimmer, r.Price]), [['Zoe Jones', 40], ['Zoe Jones', 35], ['Max Jones', 35], ['Zoe Jones', 70]], 'The prices are wrong.');
+});
+
+// ---- What each family owes -------------------------------------------------------------------
+// Each family in the list: who, how much, and which lessons
+const balances = (page) => [...page.doc.querySelectorAll('.balance')].map(b => [b.querySelector('h4').innerText, b.querySelector('.balance-owed').innerText, b.querySelectorAll('li').length]);
+const openPastLessons = async () => {
+    world.admin = true;
+    const page = await Page.open('?admin');
+    await page.click('Past Lessons');
+    await until(() => page.doc.querySelector('.balances'), 'the list of what families owe');
+    return page;
+};
+
+test('Each family owes for its past, unpaid lessons and nothing else', async () => {
+    putLesson({ month: 5, day: 24, time: '4:00 PM', id: 'one' });
+    putLesson({ month: 5, day: 25, time: '4:00 PM', id: 'two', email: 'Jones@Example.com ', price: 70, lessonType: 'group', swimmer2Name: 'Max Jones' });
+    putLesson({ month: 5, day: 26, time: '4:00 PM', id: 'paid' });
+    putLesson({ month: 5, day: 27, time: '4:00 PM', id: 'cancelled', cancelled: true });
+    putLesson({ month: 6, day: 1, time: '4:00 PM', id: 'today' });
+    putLesson({ month: 5, day: 28, time: '4:00 PM', id: 'smith', swimmer: 'Amy', parentName: 'Pat Smith', email: 'smith@example.com' });
+    world.database.put('swimLessons/paid', { data: ['paid'] });
+    const page = await openPastLessons();
+    same(balances(page), [['Jan Jones', '$110', 2], ['Pat Smith', '$40', 1]], 'The balances are wrong.');
+    const [text, email] = [...page.doc.querySelectorAll('.balance a')].map(a => a.getAttribute('href'));
+    check(text.startsWith('sms:+19195550100?') && email.startsWith('mailto:jones@example.com?'), 'The message goes to the wrong place.');
+    check(decodeURIComponent(email).includes('Hi Jan') && decodeURIComponent(email).includes('$110 for 2 swim lessons from May 24 to May 25'), `The message is wrong: ${decodeURIComponent(email)}`);
+    same(world.emails.length, 0, 'Nothing should be sent by itself.');
+});
+
+test('Marking a family paid clears its balance and no one else\'s', async () => {
+    putLesson({ month: 5, day: 24, time: '4:00 PM', id: 'one' });
+    putLesson({ month: 5, day: 25, time: '4:00 PM', id: 'two' });
+    putLesson({ month: 5, day: 28, time: '4:00 PM', id: 'smith', swimmer: 'Amy', parentName: 'Pat Smith', email: 'smith@example.com' });
+    world.database.put('swimLessons/paid', { data: ['older'] });
+    const page = await openPastLessons();
+    const paid = () => world.database.find('swimLessons/paid')[0].data.slice().sort();
+    page.window.confirm = () => false;
+    await page.click('Mark all paid', '.balance');
+    await settle();
+    same(paid(), ['older'], 'Nothing should change if Coach Conor says no.');
+    page.window.confirm = () => true;
+    await page.click('Mark all paid', '.balance');
+    await until(() => balances(page).length === 1, 'the family to leave the list');
+    same(balances(page), [['Pat Smith', '$40', 1]], 'The wrong family is left.');
+    await until(() => paid().length === 3, 'the payment to be saved');
+    same(paid(), ['older', 'one', 'two'], 'The wrong lessons were marked paid.');
+    await page.click('Mark all paid', '.balance');
+    await until(() => page.text.includes('Everyone is paid up.'), 'the list to say everyone has paid');
+});
+
+test('Parents share a balance only if Coach Conor marked them as family', async () => {
+    // Two different children called Max, and a family with two parents who each booked
+    putLesson({ month: 5, day: 24, time: '4:00 PM', id: 'max1', swimmer: 'Max' });
+    putLesson({ month: 5, day: 25, time: '4:00 PM', id: 'max2', swimmer: 'Max', parentName: 'Lee Brown', email: 'brown@example.com' });
+    putLesson({ month: 5, day: 26, time: '4:00 PM', id: 'amy', swimmer: 'Amy', parentName: 'Pat Smith', email: 'pat@example.com' });
+    putLesson({ month: 5, day: 27, time: '4:00 PM', id: 'ben', swimmer: 'Ben', parentName: 'Sam Smith', email: 'sam@example.com' });
+    // Two more called Leo, with no email saved
+    putLesson({ month: 5, day: 21, time: '4:00 PM', id: 'leo1', swimmer: 'Leo', parentName: 'Ann Reed', email: '' });
+    putLesson({ month: 5, day: 22, time: '4:00 PM', id: 'leo2', swimmer: 'Leo', parentName: 'Tom Gray', email: '' });
+    // Pat also paid for a lesson that Amy shared with a friend from another family
+    putLesson({ month: 5, day: 28, time: '4:00 PM', id: 'shared', swimmer: 'Kim', swimmer2Name: 'Amy', lessonType: 'group', price: 70, parentName: 'Pat Smith', email: 'pat@example.com' });
+    world.database.put('swimLessons/families', { data: { amy: 'email:pat@example.com', ben: 'email:pat@example.com', kim: 'email:kim@example.com' } });
+    const page = await openPastLessons();
+    same(balances(page), [['Pat Smith and Sam Smith', '$150', 3], ['Ann Reed', '$40', 1], ['Jan Jones', '$40', 1], ['Lee Brown', '$40', 1], ['Tom Gray', '$40', 1]], 'The families are wrong.');
+    const smiths = page.doc.querySelector('.balance');
+    check(smiths.innerText.includes('Pat Smith: $110') && smiths.innerText.includes('Sam Smith: $40'), 'Each parent\'s own part is missing.');
+});
+
+test('On a phone, what families owe fits the screen', async () => {
+    putLesson({ month: 5, day: 24, time: '4:00 PM', id: 'one', parentName: 'Alexandria Montgomery-Featherstonehaugh', price: 70, lessonType: 'group', swimmer2Name: 'Maximilian Montgomery-Featherstonehaugh' });
+    const page = await openPastLessons();
+    page.frame.style.width = '375px';
+    await settle();
+    page.doc.querySelector('.balance details').open = true;
+    const parts = [...page.doc.querySelectorAll('.balances *')].map(el => el.getBoundingClientRect()).filter(b => b.width > 0);
+    check(parts.every(b => b.left >= 0 && b.right <= 375), 'Part of the list is off the side of the screen.');
+    check(page.doc.querySelector('.balances').getBoundingClientRect().top < page.doc.querySelector('.lesson-list').getBoundingClientRect().top, 'What families owe should come before the lessons.');
+});
+
 // ---- Printing ------------------------------------------------------------------------------
 test('Whatever a family types is printed as text, never run as code', async () => {
     const code = (n) => `<img src="x" onerror="alert(${n})">`;

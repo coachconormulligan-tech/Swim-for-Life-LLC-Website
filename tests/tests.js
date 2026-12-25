@@ -567,6 +567,82 @@ test('On a phone, what families owe fits the screen', async () => {
     check(page.doc.querySelector('.balances').getBoundingClientRect().top < page.doc.querySelector('.lesson-list').getBoundingClientRect().top, 'What families owe should come before the lessons.');
 });
 
+// ---- Tax years -------------------------------------------------------------------------------
+// The number on a dashboard card, by its title
+const card = (page, title) => { const c = [...page.doc.querySelectorAll('.stat-card')].find(c => c.querySelector('h4').textContent === title); return c && c.querySelector('.stat-value').textContent; };
+const lessonsInThreeYears = () => {
+    putLesson({ year: 2026, month: 12, day: 30, time: '4:00 PM', id: 'last-paid', price: 100 });
+    putLesson({ year: 2026, month: 12, day: 31, time: '4:00 PM', id: 'last-owed', price: 50 });
+    putLesson({ month: 5, day: 24, time: '4:00 PM', id: 'taught', price: 40 });
+    putLesson({ month: 5, day: 25, time: '4:00 PM', id: 'cancelled', price: 40, cancelled: true });
+    putLesson({ month: 6, day: 10, time: '4:00 PM', id: 'coming', price: 60 });
+    putLesson({ year: 2028, month: 1, day: 1, time: '4:00 PM', id: 'next', price: 70 });
+    world.database.put('swimLessons/paid', { data: ['last-paid'] });
+    world.admin = true;
+};
+
+test('The dashboard shows only the chosen tax year, starting with this one', async () => {
+    lessonsInThreeYears();
+    const page = await Page.open('?admin');
+    await until(() => lessonRows(page).some(r => r.includes('Jun 10')), 'the lessons on the dashboard');
+    same(page.doc.querySelector('#tax-year').value, '2027', 'The dashboard should start with this year.');
+    const upcoming = () => [lessonRows(page).length, card(page, 'Upcoming Lessons'), card(page, 'Earned So Far'), card(page, 'Still to Earn')];
+    same(upcoming(), [1, '1', '$40', '$60'], 'This year\'s upcoming lessons are wrong.');
+    check(page.text.includes('1 more upcoming in 2028.'), 'Nothing says that there is a lesson next year.');
+    await page.click('Show 2028');
+    same(upcoming(), [1, '1', '$0', '$70'], 'Next year\'s upcoming lessons are wrong.');
+
+    await page.click('Revenue');
+    same([card(page, 'Total Earned (2028)'), card(page, 'Upcoming Revenue')], ['$0', '$70'], 'Lessons not taught yet should not count as earned.');
+    await page.fill('#tax-year', '2026');
+    same(card(page, 'Total Earned (2026)'), '$150', 'A lesson on December 31 should count.');
+    await page.fill('#tax-year', '2027');
+
+    await page.click('Past Lessons');
+    const past = () => [card(page, 'Past Lessons'), card(page, 'Collected'), card(page, 'Still Owed')];
+    same(past(), ['1', '$0', '$40'], 'This year\'s past lessons are wrong.');
+    check(page.text.includes('$50 still owed from 2026.'), 'Nothing says that money is owed from last year.');
+    await page.click('Show 2026');
+    same(past(), ['2', '$100', '$50'], 'Last year\'s past lessons are wrong.');
+    same(balances(page), [['Jan Jones', '$50', 1]], 'Last year\'s balances are wrong.');
+
+    await page.click('Students');
+    same([card(page, 'Total Students'), card(page, 'Lessons Taught (2026)'), card(page, 'Returning Students (2026)')], ['1', '2', '0'], 'Last year\'s student counts are wrong.');
+    await page.fill('#tax-year', '2027');
+    same([card(page, 'Lessons Taught (2027)'), card(page, 'Active Students (2027)'), card(page, 'Returning Students (2027)')], ['1', '1', '1'], 'This year\'s student counts are wrong.');
+});
+
+test('The yearly graph has one bar per year, with what is left to earn on top of what is earned', async () => {
+    lessonsInThreeYears();
+    const page = await Page.open('?admin');
+    await page.click('Revenue');
+    const bars = await until(() => { const b = [...page.doc.querySelectorAll('.year-bar')]; return b.length === 3 && b; }, 'three years');
+    same(bars.map(b => b.innerText.split('\n').filter(Boolean)), [['$150 earned', '2026', '2 lessons'], ['$60 left', '$40 earned', '2027', '2 lessons'], ['$70 left', '$0 earned', '2028', '1 lesson']], 'The bars are labeled wrongly.');
+    const [left, earned] = ['.bar-left', '.bar-earned'].map(part => bars[1].querySelector(part).getBoundingClientRect());
+    check(Math.abs(left.bottom - earned.top) < 1 && left.left === earned.left && left.width === earned.width, 'What is left should sit on top of what is earned.');
+    check(Math.abs(left.height / earned.height - 60 / 40) < 0.05, 'The two parts are not in proportion.');
+});
+
+test('Availability shows the chosen year, starting with this one', async () => {
+    lessonsInThreeYears();
+    const page = await Page.open('?admin');
+    await page.click('Availability');
+    await page.fill('.admin-scheduling .form-select', POOL);
+    const month = () => page.doc.querySelector('.admin-scheduling .calendar-header h3').textContent;
+    const year = () => page.doc.querySelector('#tax-year').value;
+    const replaces = () => page.text.includes('No dates are open in');
+    same([year(), month(), replaces()], ['2027', 'June 2027', false], 'Availability should start with this year.');
+    check(page.text.includes('1 upcoming lesson in 2027') && page.text.includes('1 lesson booked in 2027'), 'This year\'s lessons are counted wrongly.');
+    await page.fill('#tax-year', '2028');
+    same([month(), replaces()], ['January 2028', true], 'Next year should open in January, and say that no dates are open.');
+    check(page.text.includes('1 upcoming lesson in 2028') && page.text.includes('1 lesson booked in 2028'), 'Next year\'s lessons are counted wrongly.');
+    await page.click('Previous month', '.admin-scheduling');
+    same([year(), month()], ['2027', 'December 2027'], 'The arrows and the year should agree.');
+    await page.click('Next month', '.admin-scheduling');
+    same([year(), month()], ['2028', 'January 2028'], 'The arrows and the year should agree.');
+    same(world.database.saves.length, 0, 'Looking at another year should not save anything.');
+});
+
 // ---- Printing ------------------------------------------------------------------------------
 test('Whatever a family types is printed as text, never run as code', async () => {
     const code = (n) => `<img src="x" onerror="alert(${n})">`;

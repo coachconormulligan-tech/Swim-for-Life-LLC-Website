@@ -77,6 +77,7 @@
         // Student profile (name/birthday) editing state
         const [editingStudentProfile, setEditingStudentProfile] = useState(false);
         const [editProfileData, setEditProfileData] = useState({ name: '', birthday: '', shownBirthday: '', onlyParent: '' });
+        // The tax year the dashboard shows, everywhere except Weekly View and the comparison of years
         const [selectedRevenueYear, setSelectedRevenueYear] = useState(new Date().getFullYear());
 
         // Helper to get lesson times for a specific weekday (optionally pool-specific)
@@ -1121,27 +1122,20 @@
             } finally { setSavingIndicator(false); }
         };
 
+        // Upcoming lessons in the chosen tax year, for the Upcoming Lessons tab and its exports
         const getAllLessons = () => {
-            const allLessons = [];
             const today = new Date(); today.setHours(0, 0, 0, 0);
-            Object.entries(bookedLessons).forEach(([dateKey, lessons]) => {
-                const [y, m, d] = dateKey.split('-').map(Number);
-                const lessonDate = new Date(y, m, d);
-                if (lessonDate >= today) {
-                    lessons.forEach(lesson => {
-                        allLessons.push({ date: lessonDate, dateKey, isCancelled: cancelledLessons.has(`${dateKey}-${lesson.time}`), isPaid: isPaid(lesson), ...lesson });
-                    });
-                }
-            });
-            return allLessons.sort((a, b) => a.date - b.date || compareTimes(a.time, b.time));
+            return getAllLessonsForRevenue()
+                .filter(l => l.date >= today && l.date.getFullYear() === selectedRevenueYear)
+                .sort((a, b) => a.date - b.date || compareTimes(a.time, b.time));
         };
 
-        // Lessons whose date is before today, most-recent first. Used by the Past
+        // Lessons in the chosen tax year whose date is before today, most-recent first. Used by the Past
         // Lessons tab so you can see completed lessons and track who still owes money.
         const getPastLessons = () => {
             const today = new Date(); today.setHours(0, 0, 0, 0);
             return getAllLessonsForRevenue()
-                .filter(l => l.date < today)
+                .filter(l => l.date < today && l.date.getFullYear() === selectedRevenueYear)
                 .sort((a, b) => b.date - a.date || compareTimes(a.time, b.time));
         };
 
@@ -1192,11 +1186,7 @@
 
         const exportCompletedToExcel = async () => {
             try { await loadXLSX(); } catch (e) { alert('Could not load the Excel export tool. Check your connection and try again.'); return; }
-            const today = new Date(); today.setHours(0, 0, 0, 0);
-            const currentYear = new Date().getFullYear();
-            const yearStart = new Date(selectedRevenueYear, 0, 1);
-            const yearEnd = selectedRevenueYear === currentYear ? today : new Date(selectedRevenueYear, 11, 31);
-            const completedLessons = getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date >= yearStart && l.date < yearEnd);
+            const completedLessons = getEarnedLessons(selectedRevenueYear);
             if (completedLessons.length === 0) { alert(`No completed lessons found for ${selectedRevenueYear}.`); return; }
             const rows = [];
             completedLessons.forEach(l => {
@@ -1361,12 +1351,14 @@ END:VEVENT
             return allLessons.sort((a, b) => a.date - b.date);
         };
 
-        const getRevenueByWeek = (year) => {
+        // Lessons already taught in a year. Lessons still to come are never counted as earned.
+        const getEarnedLessons = (year) => {
             const today = new Date(); today.setHours(0, 0, 0, 0);
-            const currentYear = new Date().getFullYear();
-            const yearStart = new Date(year, 0, 1);
-            const yearEnd = year === currentYear ? today : new Date(year, 11, 31);
-            const lessons = getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date >= yearStart && l.date < yearEnd);
+            return getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date < today && l.date.getFullYear() === year);
+        };
+
+        const getRevenueByWeek = (year) => {
+            const lessons = getEarnedLessons(year);
             const weeklyData = {};
 
             lessons.forEach(l => {
@@ -1387,11 +1379,7 @@ END:VEVENT
         };
 
         const getRevenueByMonth = (year) => {
-            const today = new Date(); today.setHours(0, 0, 0, 0);
-            const currentYear = new Date().getFullYear();
-            const yearStart = new Date(year, 0, 1);
-            const yearEnd = year === currentYear ? today : new Date(year, 11, 31);
-            const lessons = getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date >= yearStart && l.date < yearEnd);
+            const lessons = getEarnedLessons(year);
             const monthlyData = {};
 
             lessons.forEach(l => {
@@ -1410,11 +1398,13 @@ END:VEVENT
 
         const getAvailableRevenueYears = () => {
             const years = new Set(getAllLessonsForRevenue().map(l => l.date.getFullYear()));
-            years.add(new Date().getFullYear());
+            years.add(new Date().getFullYear()).add(selectedRevenueYear);
+            if (adminTab === 'scheduling') years.add(new Date().getFullYear() + 1); // to plan ahead
             return Array.from(years).sort((a, b) => b - a); // Newest first
         };
 
-        // Get all unique students from all lessons
+        // Get all unique students from all lessons. Everyone is listed whatever the tax year, but the
+        // lesson counts and totalSpent are only for the chosen one.
         const getAllStudents = () => {
             const students = {};
             // Each parent, with the second adult from the latest lesson that has one
@@ -1460,13 +1450,13 @@ END:VEVENT
                         // Track lessons
                         if (!isCancelled) {
                             const today = new Date(); today.setHours(0,0,0,0);
-                            students[key].totalLessons++;
                             students[key].years.add(lessonDate.getFullYear());
-                            if (lessonDate < today) students[key].completedLessons++;
-                            else students[key].upcomingLessons++;
-
-                            const price = lesson.lessonType === 'group' ? 35 : 40; // Split group price
-                            students[key].totalSpent += price;
+                            if (lessonDate.getFullYear() === selectedRevenueYear) {
+                                students[key].totalLessons++;
+                                if (lessonDate < today) students[key].completedLessons++;
+                                else students[key].upcomingLessons++;
+                                students[key].totalSpent += lesson.lessonType === 'group' ? 35 : 40; // Split group price
+                            }
 
                             if (!students[key].firstLesson || lessonDate < students[key].firstLesson) {
                                 students[key].firstLesson = lessonDate;
@@ -1513,11 +1503,13 @@ END:VEVENT
 
                         if (!isCancelled) {
                             const today = new Date(); today.setHours(0,0,0,0);
-                            students[key].totalLessons++;
                             students[key].years.add(lessonDate.getFullYear());
-                            if (lessonDate < today) students[key].completedLessons++;
-                            else students[key].upcomingLessons++;
-                            students[key].totalSpent += 35; // Split group price
+                            if (lessonDate.getFullYear() === selectedRevenueYear) {
+                                students[key].totalLessons++;
+                                if (lessonDate < today) students[key].completedLessons++;
+                                else students[key].upcomingLessons++;
+                                students[key].totalSpent += 35; // Split group price
+                            }
 
                             if (!students[key].firstLesson || lessonDate < students[key].firstLesson) {
                                 students[key].firstLesson = lessonDate;
@@ -1833,6 +1825,15 @@ END:VEVENT
             const displayedPast = hideCancelled ? pastLessons.filter(l => !l.isCancelled || draft.has(l.id)) : pastLessons;
             const pastOwed = pastLessons.filter(l => !l.isCancelled && !l.isPaid).reduce((sum, l) => sum + (l.price || 0), 0);
             const firstAvailable = getFirstAvailableDate();
+            // Around New Year, lessons coming up and money owed can be in a year that isn't showing
+            const otherYears = getAvailableRevenueYears().filter(y => y !== selectedRevenueYear).reverse().map(year => {
+                const today = new Date(); today.setHours(0, 0, 0, 0);
+                const lessons = getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date.getFullYear() === year);
+                const coming = lessons.filter(l => l.date >= today).length;
+                const owed = paidLessons ? lessons.filter(l => l.date < today && !l.isPaid).reduce((sum, l) => sum + (l.price || 0), 0) : 0;
+                const text = adminTab === 'lessons' && coming > 0 ? `${coming} more upcoming in ${year}.` : adminTab === 'past' && owed > 0 ? `$${owed} still owed from ${year}.` : '';
+                return { year, text };
+            }).filter(y => y.text);
             return (
                 <div style={{minHeight: '100vh', background: 'linear-gradient(180deg, var(--surface) 0%, var(--blue-light) 100%)', padding: '2rem 1rem'}}>
                     <div className="admin-panel">
@@ -1868,16 +1869,22 @@ END:VEVENT
                             <button className={`admin-tab ${adminTab === 'students' ? 'active' : ''}`} onClick={() => setAdminTab('students')}>Students</button>
                             <button className={`admin-tab ${adminTab === 'scheduling' ? 'active' : ''}`} onClick={() => setAdminTab('scheduling')}>Availability</button>
                         </div>
+                        {adminTab !== 'weekly' && (
+                            <div className="tax-year">
+                                <label htmlFor="tax-year">{adminTab === 'scheduling' ? 'Year:' : 'Tax Year:'}</label>
+                                <select id="tax-year" value={selectedRevenueYear} onChange={e => setSelectedRevenueYear(Number(e.target.value))}>
+                                    {getAvailableRevenueYears().map(y => <option key={y} value={y}>{y}{y === new Date().getFullYear() ? ' (Current)' : ''}</option>)}
+                                </select>
+                                {otherYears.map(({ year, text }) => <span key={year}>{text} <button type="button" className="btn btn-secondary btn-small" onClick={() => setSelectedRevenueYear(year)}>Show {year}</button></span>)}
+                            </div>
+                        )}
                         {adminTab === 'lessons' && (
                             <div className="lessons-tab">
                                 <div className="admin-stats">
                                     <div className="stat-card"><h4>Upcoming Lessons</h4><div className="stat-value">{allLessons.filter(l => !l.isCancelled).length}</div></div>
                                     <div className="stat-card"><h4>Private Lessons</h4><div className="stat-value">{allLessons.filter(l => !l.isCancelled && l.lessonType === 'private').length}</div></div>
                                     <div className="stat-card"><h4>Group Lessons</h4><div className="stat-value">{allLessons.filter(l => !l.isCancelled && l.lessonType === 'group').length}</div></div>
-                                    <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--green-light) 0%, var(--green-light) 100%)', border: '1px solid var(--green-line)'}}><h4 style={{color: 'var(--green)'}}>Earned So Far</h4><div className="stat-value" style={{color: 'var(--green)'}}>${(() => {
-                                        const today = new Date(); today.setHours(0, 0, 0, 0);
-                                        return getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date < today).reduce((sum, l) => sum + (l.price || 0), 0);
-                                    })()}</div></div>
+                                    <div className="stat-card" style={{background: 'linear-gradient(135deg, var(--green-light) 0%, var(--green-light) 100%)', border: '1px solid var(--green-line)'}}><h4 style={{color: 'var(--green)'}}>Earned So Far</h4><div className="stat-value" style={{color: 'var(--green)'}}>${getEarnedLessons(selectedRevenueYear).reduce((sum, l) => sum + (l.price || 0), 0)}</div></div>
                                     <div className="stat-card"><h4>Still to Earn</h4><div className="stat-value">${getTotalRevenue()}</div></div>
                                 </div>
                                 <div className="lessons-tools">
@@ -1894,7 +1901,7 @@ END:VEVENT
                                         <button className="btn btn-secondary" onClick={printSchedule}>Print Schedule</button>
                                     </div>
                                 </div>
-                                {lessonList(displayedLessons, 'No upcoming lessons booked yet.')}
+                                {lessonList(displayedLessons, `No upcoming lessons in ${selectedRevenueYear}.`)}
                             </div>
                         )}
 
@@ -1914,7 +1921,7 @@ END:VEVENT
                                         </label>
                                     </div>
                                 </div>
-                                {lessonList(displayedPast, 'No past lessons yet.', true)}
+                                {lessonList(displayedPast, `No past lessons in ${selectedRevenueYear}.`, true)}
                             </div>
                         )}
 
@@ -2006,24 +2013,11 @@ END:VEVENT
 
                         {adminTab === 'revenue' && (
                             <>
-                                {/* Year selector */}
-                                <div style={{display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem', padding: '1rem 1.25rem', background: 'white', borderRadius: 'var(--radius-card)', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
-                                    <span style={{fontWeight: 600, color: 'var(--text)', fontSize: '0.9rem'}}>Tax Year:</span>
-                                    <select value={selectedRevenueYear} onChange={e => setSelectedRevenueYear(Number(e.target.value))} style={{padding: '0.5rem 1rem', borderRadius: 'var(--radius)', border: '1px solid var(--line-strong)', fontFamily: 'inherit', fontWeight: 600, color: 'var(--navy)', fontSize: '1rem', cursor: 'pointer', background: 'var(--surface)'}}>
-                                        {getAvailableRevenueYears().map(y => <option key={y} value={y}>{y}{y === new Date().getFullYear() ? ' (Current)' : ''}</option>)}
-                                    </select>
-                                    <span style={{fontSize: '0.85rem', color: 'var(--muted)'}}>
-                                        {selectedRevenueYear === new Date().getFullYear() ? `Jan 1 – Today (Year-to-Date)` : `Jan 1 – Dec 31, ${selectedRevenueYear} (Full Year)`}
-                                    </span>
-                                </div>
-
                                 {/* Stat cards — year-aware */}
                                 {(() => {
                                     const today = new Date(); today.setHours(0, 0, 0, 0);
                                     const currentYear = new Date().getFullYear();
-                                    const yearStart = new Date(selectedRevenueYear, 0, 1);
-                                    const yearEnd = selectedRevenueYear === currentYear ? today : new Date(selectedRevenueYear, 11, 31);
-                                    const yearLessons = getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date >= yearStart && l.date < yearEnd);
+                                    const yearLessons = getEarnedLessons(selectedRevenueYear);
                                     const yearRevenue = yearLessons.reduce((sum, l) => sum + (l.price || 0), 0);
                                     const isCurrentYear = selectedRevenueYear === currentYear;
                                     const weekStart = new Date(today); weekStart.setDate(today.getDate() - today.getDay()); weekStart.setHours(0,0,0,0);
@@ -2035,8 +2029,8 @@ END:VEVENT
                                                 <div className="stat-value" style={{color: 'var(--green)'}}>${yearRevenue}</div>
                                             </div>
                                             <div className="stat-card"><h4>Lessons ({selectedRevenueYear})</h4><div className="stat-value">{yearLessons.length}</div></div>
-                                            {isCurrentYear && (
-                                                <div className="stat-card"><h4>Upcoming Revenue</h4><div className="stat-value">${getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date >= today && l.date.getFullYear() === currentYear).reduce((sum, l) => sum + (l.price || 0), 0)}</div></div>
+                                            {selectedRevenueYear >= currentYear && (
+                                                <div className="stat-card"><h4>Upcoming Revenue</h4><div className="stat-value">${getTotalRevenue()}</div></div>
                                             )}
                                             {isCurrentYear && (
                                                 <div className="stat-card"><h4>This Week (Earned)</h4><div className="stat-value">${yearLessons.filter(l => l.date >= weekStart).reduce((sum, l) => sum + (l.price || 0), 0)}</div></div>
@@ -2119,11 +2113,7 @@ END:VEVENT
                                     <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
                                         <h4 style={{margin: '0 0 1rem 0', color: 'var(--navy)'}}>Revenue by Type — {selectedRevenueYear}</h4>
                                         {(() => {
-                                            const today = new Date(); today.setHours(0,0,0,0);
-                                            const currentYear = new Date().getFullYear();
-                                            const yearStart = new Date(selectedRevenueYear, 0, 1);
-                                            const yearEnd = selectedRevenueYear === currentYear ? today : new Date(selectedRevenueYear, 11, 31);
-                                            const lessons = getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date >= yearStart && l.date < yearEnd);
+                                            const lessons = getEarnedLessons(selectedRevenueYear);
                                             const privateRev = lessons.filter(l => l.lessonType === 'private').reduce((sum, l) => sum + (l.price || 0), 0);
                                             const groupRev = lessons.filter(l => l.lessonType === 'group').reduce((sum, l) => sum + (l.price || 0), 0);
                                             const total = privateRev + groupRev || 1;
@@ -2155,11 +2145,7 @@ END:VEVENT
                                     <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
                                         <h4 style={{margin: '0 0 1rem 0', color: 'var(--navy)'}}>Lesson Count by Type — {selectedRevenueYear}</h4>
                                         {(() => {
-                                            const today = new Date(); today.setHours(0,0,0,0);
-                                            const currentYear = new Date().getFullYear();
-                                            const yearStart = new Date(selectedRevenueYear, 0, 1);
-                                            const yearEnd = selectedRevenueYear === currentYear ? today : new Date(selectedRevenueYear, 11, 31);
-                                            const lessons = getAllLessonsForRevenue().filter(l => !l.isCancelled && l.date >= yearStart && l.date < yearEnd);
+                                            const lessons = getEarnedLessons(selectedRevenueYear);
                                             const privateCount = lessons.filter(l => l.lessonType === 'private').length;
                                             const groupCount = lessons.filter(l => l.lessonType === 'group').length;
                                             const total = privateCount + groupCount || 1;
@@ -2191,100 +2177,48 @@ END:VEVENT
 
                                 <div style={{background: 'white', borderRadius: 'var(--radius-card)', padding: '1.5rem', marginTop: '1.5rem', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'}}>
                                     <h4 style={{margin: '0 0 0.25rem 0', color: 'var(--navy)'}}>Year-over-Year Comparison</h4>
-                                    <p style={{fontSize: '0.8rem', color: 'var(--faint)', marginBottom: '1.25rem'}}>Past years show full year earned. Current year shows two bars: earned to date and projected full year (earned + all booked lessons).</p>
+                                    <p style={{fontSize: '0.8rem', color: 'var(--faint)', marginBottom: '1.25rem'}}>Each bar is one year. The solid part is what you have earned, and the dashed part on top is what is left to earn from lessons already booked.</p>
                                     {(() => {
                                         const today = new Date(); today.setHours(0, 0, 0, 0);
                                         const currentYear = today.getFullYear();
                                         const allLessons = getAllLessonsForRevenue().filter(l => !l.isCancelled);
 
-                                        // Build per-year earned totals (completed only)
-                                        const yearlyEarned = {};
+                                        // { year: earned so far, and what is left from booked lessons }
+                                        const totals = { [currentYear]: { earned: 0, left: 0, lessons: 0 } };
                                         allLessons.forEach(l => {
                                             const yr = l.date.getFullYear();
-                                            const cutoff = yr === currentYear ? today : new Date(yr, 11, 31);
-                                            if (l.date >= new Date(yr, 0, 1) && l.date < cutoff) {
-                                                if (!yearlyEarned[yr]) yearlyEarned[yr] = { revenue: 0, lessons: 0 };
-                                                yearlyEarned[yr].revenue += (l.price || 0);
-                                                yearlyEarned[yr].lessons += 1;
-                                            }
+                                            const total = totals[yr] = totals[yr] || { earned: 0, left: 0, lessons: 0 };
+                                            total[l.date < today ? 'earned' : 'left'] += (l.price || 0);
+                                            total.lessons += 1;
                                         });
-
-                                        // Always ensure currentYear is present even if no lessons are completed yet
-                                        if (!yearlyEarned[currentYear]) yearlyEarned[currentYear] = { revenue: 0, lessons: 0 };
-
-                                        // Projected = earned YTD + all future booked lessons this year
-                                        const futureThisYear = allLessons.filter(l => l.date >= today && l.date.getFullYear() === currentYear);
-                                        const projectedRevenue = yearlyEarned[currentYear].revenue + futureThisYear.reduce((sum, l) => sum + (l.price || 0), 0);
-                                        const projectedLessons = yearlyEarned[currentYear].lessons + futureThisYear.length;
-
-                                        const years = Object.keys(yearlyEarned).map(Number).sort();
-                                        if (years.length === 0 && projectedRevenue === 0) {
-                                            return <p style={{color: 'var(--muted)', textAlign: 'center', padding: '2rem'}}>No yearly data yet</p>;
-                                        }
-
-                                        const maxRevenue = Math.max(...years.map(yr => yearlyEarned[yr].revenue), projectedRevenue, 1);
-                                        const colors = ['#3b82f6', '#0f172a', '#93c5fd', '#64748b', '#f59e0b', '#cbd5e1'];
+                                        const years = Object.keys(totals).map(Number).sort();
+                                        const most = Math.max(...years.map(yr => totals[yr].earned + totals[yr].left), 1);
+                                        const height = (amount) => `${(amount / most) * 150}px`;
 
                                         return (
                                             <>
-                                                <div style={{display: 'flex', alignItems: 'flex-end', gap: '2rem', height: '240px', padding: '0 1rem', justifyContent: 'center', flexWrap: 'wrap'}}>
-                                                    {years.map((year, i) => {
-                                                        const isCurrent = year === currentYear;
-                                                        const color = colors[i % colors.length];
-                                                        const earned = yearlyEarned[year];
+                                                <div className="year-bars">
+                                                    {years.map(year => {
+                                                        const { earned, left, lessons } = totals[year];
                                                         return (
-                                                            <div key={year} style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.4rem'}}>
-                                                                {/* Bar(s) */}
-                                                                <div style={{display: 'flex', alignItems: 'flex-end', gap: isCurrent ? '6px' : '0'}}>
-                                                                    {/* Earned bar (all years) */}
-                                                                    <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem'}}>
-                                                                        <div style={{fontSize: '0.75rem', fontWeight: 700, color: '#059669'}}>${earned.revenue}</div>
-                                                                        <div style={{
-                                                                            width: isCurrent ? '36px' : '56px',
-                                                                            height: `${(earned.revenue / maxRevenue) * 150}px`,
-                                                                            background: `linear-gradient(180deg, ${color} 0%, ${color}cc 100%)`,
-                                                                            borderRadius: '6px 6px 0 0',
-                                                                            minHeight: '4px',
-                                                                            transition: 'height 0.3s ease'
-                                                                        }}></div>
-                                                                        {isCurrent && <div style={{fontSize: '0.6rem', color: '#475569', fontWeight: 600}}>Earned</div>}
-                                                                    </div>
-                                                                    {/* Projected bar (current year only) */}
-                                                                    {isCurrent && (
-                                                                        <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem'}}>
-                                                                            <div style={{fontSize: '0.75rem', fontWeight: 700, color: '#94a3b8'}}>${projectedRevenue}</div>
-                                                                            <div style={{
-                                                                                width: '36px',
-                                                                                height: `${(projectedRevenue / maxRevenue) * 150}px`,
-                                                                                background: `linear-gradient(180deg, ${color}55 0%, ${color}33 100%)`,
-                                                                                border: `2px dashed ${color}99`,
-                                                                                borderRadius: '6px 6px 0 0',
-                                                                                minHeight: '4px',
-                                                                                transition: 'height 0.3s ease',
-                                                                                boxSizing: 'border-box'
-                                                                            }}></div>
-                                                                            <div style={{fontSize: '0.6rem', color: '#94a3b8', fontWeight: 600}}>Projected</div>
-                                                                        </div>
-                                                                    )}
+                                                            <div className="year-bar" key={year}>
+                                                                {left > 0 && <div className="year-left">${left} left</div>}
+                                                                <div className="year-earned">${earned} earned</div>
+                                                                <div className="year-stack">
+                                                                    {left > 0 && <div className="bar-left" style={{height: height(left)}}></div>}
+                                                                    {earned > 0 && <div className="bar-earned" style={{height: height(earned)}}></div>}
                                                                 </div>
-                                                                {/* Year label */}
-                                                                <div style={{fontSize: '0.9rem', fontWeight: 700, color: isCurrent ? color : '#1e293b', marginTop: '0.1rem'}}>{year}</div>
-                                                                <div style={{fontSize: '0.7rem', color: '#94a3b8'}}>{isCurrent ? `${earned.lessons} earned / ${projectedLessons} proj.` : `${earned.lessons} lessons`}</div>
+                                                                <strong>{year}</strong>
+                                                                <small>{lessons} lesson{lessons === 1 ? '' : 's'}</small>
                                                             </div>
                                                         );
                                                     })}
                                                 </div>
 
                                                 {/* Legend */}
-                                                <div style={{display: 'flex', gap: '1.5rem', justifyContent: 'center', marginTop: '1rem', flexWrap: 'wrap'}}>
-                                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: '#475569'}}>
-                                                        <div style={{width: '16px', height: '10px', background: '#3b82f6', borderRadius: '3px'}}></div>
-                                                        Earned (completed lessons)
-                                                    </div>
-                                                    <div style={{display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: '#94a3b8'}}>
-                                                        <div style={{width: '16px', height: '10px', background: '#3b82f655', border: '2px dashed #3b82f699', borderRadius: '3px', boxSizing: 'border-box'}}></div>
-                                                        Projected (earned + upcoming)
-                                                    </div>
+                                                <div className="year-legend">
+                                                    <span><i className="bar-earned"></i>Earned</span>
+                                                    <span><i className="bar-left"></i>Left to earn</span>
                                                 </div>
 
                                                 {/* YTD comparison note */}
@@ -2294,7 +2228,7 @@ END:VEVENT
                                                             const lastYear = currentYear - 1;
                                                             const sameLastYear = new Date(lastYear, today.getMonth(), today.getDate());
                                                             const lastYearYTD = allLessons.filter(l => l.date.getFullYear() === lastYear && l.date >= new Date(lastYear, 0, 1) && l.date < sameLastYear).reduce((sum, l) => sum + (l.price || 0), 0);
-                                                            const currentEarned = yearlyEarned[currentYear]?.revenue || 0;
+                                                            const currentEarned = totals[currentYear].earned;
                                                             const diff = currentEarned - lastYearYTD;
                                                             const pctChange = lastYearYTD === 0 ? null : Math.round((diff / lastYearYTD) * 100);
                                                             const isUp = diff >= 0;
@@ -2330,9 +2264,9 @@ END:VEVENT
                                 </div>
                                 <div className="admin-stats">
                                     <div className="stat-card"><h4>Total Students</h4><div className="stat-value">{allStudents.length}</div></div>
-                                    <div className="stat-card"><h4>Active Students</h4><div className="stat-value">{allStudents.filter(s => s.upcomingLessons > 0).length}</div></div>
-                                    <div className="stat-card"><h4>Total Lessons Taught</h4><div className="stat-value">{allStudents.reduce((sum, s) => sum + s.completedLessons, 0)}</div></div>
-                                    <div className="stat-card"><h4>Returning Students</h4><div className="stat-value">{allStudents.filter(s => s.years.length > 1).length}</div></div>
+                                    <div className="stat-card"><h4>Active Students ({selectedRevenueYear})</h4><div className="stat-value">{allStudents.filter(s => s.upcomingLessons > 0).length}</div></div>
+                                    <div className="stat-card"><h4>Lessons Taught ({selectedRevenueYear})</h4><div className="stat-value">{allStudents.reduce((sum, s) => sum + s.completedLessons, 0)}</div></div>
+                                    <div className="stat-card"><h4>Returning Students ({selectedRevenueYear})</h4><div className="stat-value">{allStudents.filter(s => s.years.includes(selectedRevenueYear) && s.years.some(y => y < selectedRevenueYear)).length}</div></div>
                                 </div>
 
                                 <div style={{display: 'flex', gap: '1.5rem', flexWrap: 'wrap'}}>
@@ -2632,9 +2566,9 @@ END:VEVENT
 
                                                 {/* Lesson History */}
                                                 <div>
-                                                    <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Lesson History</h4>
+                                                    <h4 style={{margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '0.05em'}}>Lesson History ({selectedRevenueYear})</h4>
                                                     <div style={{maxHeight: '250px', overflowY: 'auto'}}>
-                                                        {selectedStudent.lessons.slice().sort((a, b) => a.date - b.date).map((lesson, i) => {
+                                                        {selectedStudent.lessons.filter(l => l.date.getFullYear() === selectedRevenueYear).sort((a, b) => a.date - b.date).map((lesson, i) => {
                                                             const isPast = lesson.date < new Date();
                                                             return (
                                                                 <div key={i} style={{
@@ -2709,7 +2643,7 @@ END:VEVENT
                             );
                         })()}
 
-                        {adminTab === 'scheduling' && <AdminSchedulingPanel {...{blockedDates, setBlockedDates, blockedWeekdays, dateWindowStart, dateWindowEnd, handleStartDateChange, handleEndDateChange, setDateWindowStart, setDateWindowEnd, toggleBlockedDate, toggleBlockedWeekday, isDateBlocked, bookedLessons, cancelledLessons, firstAvailableDate: firstAvailable, saveSettings, weekdayTimeSettings, setWeekdayTimeSettings, dateTimeSettings, setDateTimeSettings, pools, setPools, poolSettings, setPoolSettings, savePools, savePoolSettings}} />}
+                        {adminTab === 'scheduling' && <AdminSchedulingPanel {...{chosenYear: selectedRevenueYear, setChosenYear: setSelectedRevenueYear, blockedDates, setBlockedDates, blockedWeekdays, dateWindowStart, dateWindowEnd, handleStartDateChange, handleEndDateChange, setDateWindowStart, setDateWindowEnd, toggleBlockedDate, toggleBlockedWeekday, isDateBlocked, bookedLessons, cancelledLessons, firstAvailableDate: firstAvailable, saveSettings, weekdayTimeSettings, setWeekdayTimeSettings, dateTimeSettings, setDateTimeSettings, pools, setPools, poolSettings, setPoolSettings, savePools, savePoolSettings}} />}
                         <div className="reset-section">
                             <span>Start over with an empty schedule and settings.</span>
                             <button className="btn btn-danger-outline" onClick={() => setShowResetModal(true)}>Reset All Data</button>

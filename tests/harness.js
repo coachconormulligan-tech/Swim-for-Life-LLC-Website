@@ -151,16 +151,16 @@ const newWorld = () => {
 };
 
 // Months count from 1 here, like people do. The site's own dateKey counts them from 0.
-const dateKey = (month, day) => `2027-${month - 1}-${day}`;
-const isoDay = (month, day) => `2027-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-const putSlot = (month, day, time) => world.database.put(`swimSlots/${dateKey(month, day)}_${time}`, { dateKey: dateKey(month, day), time, day: isoDay(month, day) });
+const dateKey = (month, day, year = 2027) => `${year}-${month - 1}-${day}`;
+const isoDay = (month, day, year = 2027) => `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+const putSlot = (month, day, time, year) => world.database.put(`swimSlots/${dateKey(month, day, year)}_${time}`, { dateKey: dateKey(month, day, year), time, day: isoDay(month, day, year) });
 // Puts another family's saved lesson in the database, and returns it.
-const putLesson = ({ month, day, time, cancelled = false, swimmer = 'Zoe Jones', birthday = '2018-05-01', id = 'old-lesson', ...details }) => {
-    const lesson = { dateKey: dateKey(month, day), time, cancelled, parentName: 'Jan Jones', email: 'jones@example.com', phone: '(919) 555-0100', swimmer1Name: swimmer, swimmer1Birthday: birthday, lessonType: 'private', price: 40, poolId: POOL, createdAt: new FakeTimestamp(1), ...details };
+const putLesson = ({ year, month, day, time, cancelled = false, swimmer = 'Zoe Jones', birthday = '2018-05-01', id = 'old-lesson', ...details }) => {
+    const lesson = { dateKey: dateKey(month, day, year), time, cancelled, parentName: 'Jan Jones', email: 'jones@example.com', phone: '(919) 555-0100', swimmer1Name: swimmer, swimmer1Birthday: birthday, lessonType: 'private', price: 40, poolId: POOL, createdAt: new FakeTimestamp(1), ...details };
     const familyId = 'b'.repeat(48);
     world.database.put(`swimFamilies/${familyId}/swimBookings/${id}`, lesson);
     if (!cancelled) {
-        putSlot(month, day, time);
+        putSlot(month, day, time, year);
         world.database.put(`swimSlotOwners/${lesson.dateKey}_${time}`, { familyId, bookingId: id });
     }
     return { ...lesson, familyId, id };

@@ -1,4 +1,4 @@
-    const AdminSchedulingPanel = ({ blockedDates, setBlockedDates, blockedWeekdays, dateWindowStart, dateWindowEnd, handleStartDateChange, handleEndDateChange, setDateWindowStart, setDateWindowEnd, toggleBlockedDate, toggleBlockedWeekday, isDateBlocked, bookedLessons, cancelledLessons, firstAvailableDate, saveSettings, weekdayTimeSettings, setWeekdayTimeSettings, dateTimeSettings, setDateTimeSettings, pools, setPools, poolSettings, setPoolSettings, savePools, savePoolSettings }) => {
+    const AdminSchedulingPanel = ({ chosenYear, setChosenYear, blockedDates, setBlockedDates, blockedWeekdays, dateWindowStart, dateWindowEnd, handleStartDateChange, handleEndDateChange, setDateWindowStart, setDateWindowEnd, toggleBlockedDate, toggleBlockedWeekday, isDateBlocked, bookedLessons, cancelledLessons, firstAvailableDate, saveSettings, weekdayTimeSettings, setWeekdayTimeSettings, dateTimeSettings, setDateTimeSettings, pools, setPools, poolSettings, setPoolSettings, savePools, savePoolSettings }) => {
         const [currentDate, setCurrentDate] = useState(new Date(firstAvailableDate.getFullYear(), firstAvailableDate.getMonth(), 1));
         const [editingWeekday, setEditingWeekday] = useState(null);
         const [tempTimes, setTempTimes] = useState([]);
@@ -22,8 +22,6 @@
         const [dateEditBlocked, setDateEditBlocked] = useState(false);
         const getMonthData = (date) => ({ year: date.getFullYear(), month: date.getMonth(), firstDay: new Date(date.getFullYear(), date.getMonth(), 1).getDay(), daysInMonth: new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate() });
         const getActiveLessons = (dateKey) => (bookedLessons[dateKey] || []).filter(l => !cancelledLessons.has(`${dateKey}-${l.time}`));
-        const { year, month, firstDay, daysInMonth } = getMonthData(currentDate);
-        const monthName = currentDate.toLocaleString('default', { month: 'long' });
 
         // Pool management helpers
         const addPool = () => {
@@ -63,12 +61,13 @@
             setShowDeletePoolConfirm(false);
         };
 
-        const getPoolLessonCount = (poolId) => {
+        // Upcoming lessons at a pool, in every year unless one is given
+        const getPoolLessonCount = (poolId, inYear) => {
             let count = 0;
             const today = new Date(); today.setHours(0,0,0,0);
             Object.entries(bookedLessons).forEach(([dateKey, lessons]) => {
                 const [y, m, d] = dateKey.split('-').map(Number);
-                if (new Date(y, m, d) >= today) {
+                if (new Date(y, m, d) >= today && (!inYear || y === inYear)) {
                     lessons.forEach(l => {
                         if (l.poolId === poolId && !cancelledLessons.has(`${dateKey}-${l.time}`)) count++;
                     });
@@ -93,15 +92,15 @@
             savePoolSettings(newPs);
         };
 
-        // Count lessons on a specific weekday for the selected pool
-        const countLessonsOnWeekday = (dayIndex) => {
+        // Count lessons on a specific weekday for the selected pool, in every year unless one is given
+        const countLessonsOnWeekday = (dayIndex, inYear) => {
             const today = new Date(); today.setHours(0,0,0,0);
             let count = 0;
 
             Object.entries(bookedLessons).forEach(([dateKey, lessons]) => {
                 const [y, m, d] = dateKey.split('-').map(Number);
                 const lessonDate = new Date(y, m, d);
-                if (lessonDate.getDay() === dayIndex && lessonDate >= today) {
+                if (lessonDate.getDay() === dayIndex && lessonDate >= today && (!inYear || y === inYear)) {
                     lessons.forEach(lesson => {
                         // Count only lessons at the selected admin pool (or all if no pool selected)
                         const poolMatch = !selectedAdminPool || lesson.poolId === selectedAdminPool;
@@ -163,6 +162,18 @@
         const effWindowEnd = poolData ? (poolData.dateWindowEnd || '') : dateWindowEnd;
         const effBlockedDatesSet = poolData ? new Set(poolData.blockedDates || []) : blockedDates;
         const effWeekdayTimes = poolData ? (poolData.weekdayTimeSettings || {}) : weekdayTimeSettings;
+
+        // The calendar stays in the chosen year. A newly chosen year opens where its window starts,
+        // or in January, and this year opens on this month. The arrows change the chosen year when they pass December or January.
+        const openingMonth = () => {
+            const start = [new Date(), effWindowStart && parseLocalDate(effWindowStart)].find(d => d && d.getFullYear() === chosenYear);
+            return new Date(chosenYear, start ? start.getMonth() : 0, 1);
+        };
+        const shownMonth = currentDate.getFullYear() === chosenYear ? currentDate : openingMonth();
+        const { year, month, firstDay, daysInMonth } = getMonthData(shownMonth);
+        const monthName = shownMonth.toLocaleString('default', { month: 'long' });
+        const showMonth = (date) => { setCurrentDate(date); setChosenYear(date.getFullYear()); };
+        const windowInYear = (!effWindowStart || effWindowStart.slice(0, 4) <= String(chosenYear)) && (!effWindowEnd || effWindowEnd.slice(0, 4) >= String(chosenYear));
 
         const handleEffectiveStartDateChange = (value) => {
             if (selectedAdminPool) {
@@ -328,7 +339,7 @@
                     ) : (
                         <div style={{display: 'grid', gap: '0.5rem'}}>
                             {pools.map(pool => {
-                                const lessonCount = getPoolLessonCount(pool.id);
+                                const lessonCount = getPoolLessonCount(pool.id, chosenYear);
                                 const isEditingThis = editingPoolId === pool.id;
                                 return (
                                     <div key={pool.id} style={{padding: '0.75rem 1rem', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 'var(--radius)'}}>
@@ -346,7 +357,7 @@
                                                 <div>
                                                     <div style={{fontWeight: 600, color: 'var(--ink)'}}>{pool.name}</div>
                                                     {pool.address && <div style={{fontSize: '0.8rem', color: 'var(--muted)'}}>{pool.address}</div>}
-                                                    {lessonCount > 0 && <div style={{fontSize: '0.75rem', color: 'var(--green)', marginTop: '0.25rem'}}>{lessonCount} upcoming lesson{lessonCount !== 1 ? 's' : ''}</div>}
+                                                    {lessonCount > 0 && <div style={{fontSize: '0.75rem', color: 'var(--green)', marginTop: '0.25rem'}}>{lessonCount} upcoming lesson{lessonCount !== 1 ? 's' : ''} in {chosenYear}</div>}
                                                 </div>
                                                 <div style={{display: 'flex', gap: '0.5rem'}}>
                                                     <button className="btn btn-secondary btn-small" onClick={() => { setEditingPoolId(pool.id); setEditPoolName(pool.name); setEditPoolAddress(pool.address || ''); }}>Edit</button>
@@ -379,6 +390,7 @@
                 <div className="date-window-controls">
                     <h4>Available Date Window{selectedAdminPool && pools && <span style={{fontWeight: 400, color: 'var(--muted)'}}> — {pools.find(p => p.id === selectedAdminPool)?.name}</span>}</h4>
                     <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1rem'}}>Set a range of dates when you're available for lessons. Setting a start date will automatically set an end date 3 months later.</p>
+                    {!windowInYear && <p className="window-note"><strong>No dates are open in {chosenYear}.</strong> Each pool has one date window, so changing these dates to {chosenYear} replaces the ones below.</p>}
                     <div className="date-inputs">
                         <div className="date-input-group"><label>Start Date</label><input type="date" value={effWindowStart} onChange={(e) => handleEffectiveStartDateChange(e.target.value)} /></div>
                         <div className="date-input-group"><label>End Date</label><input type="date" value={effWindowEnd} onChange={(e) => handleEffectiveEndDateChange(e.target.value)} /></div>
@@ -388,7 +400,7 @@
 
                 <div className="admin-calendar-instructions"><strong>How to use:</strong><ul><li><strong>Click a day name</strong> to block/unblock ALL of that weekday within the window</li><li><strong>Click a specific date</strong> to block/unblock it and/or customize its time slots for that date only</li><li>If a day has lessons, you'll be asked to confirm cancellation</li></ul></div>
                 <div className="calendar-container" style={{boxShadow: 'none', border: '1px solid var(--line)'}}>
-                    <div className="calendar-header"><button onClick={() => setCurrentDate(new Date(year, month - 1, 1))} className="nav-btn"><ChevronLeft /></button><h3>{monthName} {year}</h3><button onClick={() => setCurrentDate(new Date(year, month + 1, 1))} className="nav-btn"><ChevronRight /></button></div>
+                    <div className="calendar-header"><button onClick={() => showMonth(new Date(year, month - 1, 1))} className="nav-btn" aria-label="Previous month"><ChevronLeft /></button><h3>{monthName} {year}</h3><button onClick={() => showMonth(new Date(year, month + 1, 1))} className="nav-btn" aria-label="Next month"><ChevronRight /></button></div>
                     <div className="weekdays">{DAYS.map((day, i) => <div key={day} className={`weekday ${selectedAdminPool ? '' : 'clickable'} ${isWeekdayBlocked(i) ? 'blocked' : ''}`} onClick={() => !selectedAdminPool && toggleBlockedWeekday(i)}>{day}</div>)}</div>
                     <div className="days-grid">
                         {[...Array(firstDay)].map((_, i) => <div key={`e-${i}`} className="day-cell empty" />)}
@@ -411,7 +423,7 @@
                     <h4 style={{margin: '0 0 0.5rem 0', color: 'var(--navy)'}}>Time Slots by Day</h4>
                     <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1rem'}}>
                         Configure which time slots are available for each day of the week, and the order they're offered.
-                        The first slot listed is offered first; subsequent slots open when the previous one is booked.
+                        The first slot listed is offered first; subsequent slots open when the previous one is booked. These apply to every year.
                     </p>
 
                     <div style={{display: 'grid', gap: '0.75rem'}}>
@@ -420,7 +432,7 @@
                             const currentTimes = effWeekdayTimes[dayIndex] !== undefined ? effWeekdayTimes[dayIndex] : DEFAULT_LESSON_TIMES;
                             const hasNoTimes = effWeekdayTimes[dayIndex] !== undefined && effWeekdayTimes[dayIndex].length === 0;
                             const isEditing = editingWeekday === dayIndex;
-                            const lessonCount = countLessonsOnWeekday(dayIndex);
+                            const lessonCount = countLessonsOnWeekday(dayIndex, chosenYear);
 
                             return (
                                 <div key={dayIndex} style={{
@@ -435,7 +447,7 @@
                                             <span style={{fontWeight: 600, color: isBlocked ? 'var(--red)' : hasNoTimes ? 'var(--amber)' : 'var(--ink)'}}>{dayName}</span>
                                             {isBlocked && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--red)'}}>(Blocked)</span>}
                                             {!isBlocked && hasNoTimes && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--amber)'}}>(No times - blocked for booking)</span>}
-                                            {lessonCount > 0 && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--green)'}}>• {lessonCount} lesson{lessonCount !== 1 ? 's' : ''} booked</span>}
+                                            {lessonCount > 0 && <span style={{marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--green)'}}>• {lessonCount} lesson{lessonCount !== 1 ? 's' : ''} booked in {chosenYear}</span>}
                                         </div>
                                         {!isBlocked && !isEditing && (
                                             <div style={{display: 'flex', alignItems: 'center', gap: '0.75rem'}}>

@@ -693,26 +693,28 @@ test('Setting next year\'s dates and times leaves this year\'s alone, and famili
     same(times(), ['9:00 AM'], 'The times next year are wrong.');
 });
 
-test('Copying a year brings every pool\'s dates and weekly times, and changes nothing else', async () => {
+test('Copying a year brings every pool\'s weekly times, and no dates', async () => {
     twoPools({ weekdayTimeSettings: { 1: ['10:00 AM'] }, blockedDates: ['2027-5-21'], dateTimeSettings: { '2027-5-22': ['9:00 AM'] } });
     const page = await openAvailability('2028');
     let asked = '';
     page.window.confirm = (text) => { asked = text; return false; };
-    await page.click('Copy to 2028');
+    await page.click('Copy times to 2028');
     await settle();
-    check(asked.includes('Test Pool: June 7 to July 17') && asked.includes('Second Pool: June 7 to July 17') && !asked.includes('replaces'), `The question is wrong: ${asked}`);
+    check(asked.includes('from 2027 to 2028') && asked.includes('Test Pool') && asked.includes('Second Pool'), `The question is wrong: ${asked}`);
     check(!poolSaved().years, 'Nothing should change if Coach Conor says no.');
-    page.window.confirm = (text) => { asked = text; return true; };
-    await page.click('Copy to 2028');
+    page.window.confirm = () => true;
+    await page.click('Copy times to 2028');
     await settle();
-    same(windowShown(page), ['2028-06-07', '2028-07-17'], 'The copied dates are wrong.');
-    [POOL, 'pool-b'].forEach(id => same([poolSaved(id).years[2027].dateWindowStart, poolSaved(id).years[2028].dateWindowStart], [FIRST_DAY, '2028-06-07'], `The years saved for ${id} are wrong.`));
-    same(poolSaved().years[2028].weekdayTimeSettings, { 1: ['10:00 AM'] }, 'The weekly times were not copied.');
+    same([poolSaved().years[2028].weekdayTimeSettings, poolSaved('pool-b').years[2028].weekdayTimeSettings], [{ 1: ['10:00 AM'] }, {}], 'The weekly times were not copied.');
+    same(windowShown(page), ['', ''], 'Copying should not bring any dates.');
+    check(page.text.includes('No dates are open in 2028.'), 'A year without dates should stay closed.');
     same([poolSaved().blockedDates, poolSaved().dateTimeSettings], [['2027-5-21'], { '2027-5-22': ['9:00 AM'] }], 'Single days should not change.');
-    // Once a year has its own, copying says that it replaces them
-    page.window.confirm = (text) => { asked = text; return false; };
-    await page.click('Copy to 2028');
-    check(asked.includes('replaces what 2028 has now for Test Pool and Second Pool'), 'It should say what is replaced.');
+    // Dates the year already has stay, and the other year's too
+    await page.fill('#window-start', '2028-06-12');
+    await settle();
+    await page.click('Copy times to 2028');
+    await settle();
+    same(windowShown(page), ['2028-06-12', '2028-09-12'], 'Copying should not change dates.');
     // Clearing a year closes it, and only it
     await page.click('Clear Window');
     await settle();
@@ -735,7 +737,6 @@ test('Settings saved before years were kept apart stay in force', async () => {
     same(reach(changed(old('', ''), 2028, dates)), [2028], 'No dates, when some are set');
     same(reach(changed(old('2027-06-01', '2027-08-01'), 2028, dates)), [2027, 2028], 'One year\'s dates, when the next is set');
     same(run(`yearSettings(${changed(old('2027-06-01', '2027-08-01'), 2028, dates)}, 2029).weekdayTimeSettings`), { 1: ['9:00 AM'] }, 'A new year should start with the last one\'s times.');
-    same(run(`copyYear(${old('2028-02-29', '2028-08-01')}, 2028, 2029).years[2029].dateWindowStart`), '2029-02-28', 'February 29');
 });
 
 // ---- Printing ------------------------------------------------------------------------------

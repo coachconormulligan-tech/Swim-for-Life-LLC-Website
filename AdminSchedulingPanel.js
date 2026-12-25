@@ -175,23 +175,18 @@
         const { year, month, firstDay, daysInMonth } = getMonthData(shownMonth);
         const monthName = shownMonth.toLocaleString('default', { month: 'long' });
         const showMonth = (date) => { setCurrentDate(date); setChosenYear(date.getFullYear()); };
-        const windowNote = needsDates || !datesReach({ dateWindowStart: effWindowStart, dateWindowEnd: effWindowEnd }, chosenYear) ? <><strong>No dates are open in {chosenYear}.</strong> {poolData ? 'Choose a start date, or copy another year above.' : 'There is one date window, so changing these dates replaces them.'}</>
+        const windowNote = needsDates || !datesReach({ dateWindowStart: effWindowStart, dateWindowEnd: effWindowEnd }, chosenYear) ? <><strong>No dates are open in {chosenYear}.</strong> {poolData ? 'Choose a start date to open some.' : 'There is one date window, so changing these dates replaces them.'}</>
             : !effWindowStart && !effWindowEnd ? <strong>No dates are set, so every day in {chosenYear} is open.</strong> : null;
 
-        // Copying a year: every pool's dates and weekly times
-        const thisYear = new Date().getFullYear();
-        const poolsWithDatesIn = (year) => (pools || []).filter(p => poolSettings && poolSettings[p.id] && yearsWithDates(poolSettings[p.id]).includes(year));
-        const yearsToCopy = chosenYear < thisYear ? [] : [...new Set((pools || []).flatMap(p => poolSettings && poolSettings[p.id] ? yearsWithDates(poolSettings[p.id]) : []))].filter(y => y !== chosenYear).sort((a, b) => b - a);
+        // Copying a year's weekly times, for every pool
+        const poolsIn = (year) => (pools || []).filter(p => poolSettings && poolSettings[p.id] && yearsOf(poolSettings[p.id]).includes(year));
+        const yearsToCopy = chosenYear < new Date().getFullYear() ? [] : [...new Set((pools || []).flatMap(p => poolSettings && poolSettings[p.id] ? yearsOf(poolSettings[p.id]) : []))].filter(y => y !== chosenYear).sort((a, b) => b - a);
         const copyFrom = yearsToCopy.includes(copyYearChoice) ? copyYearChoice : yearsToCopy.find(y => y < chosenYear) || yearsToCopy[0];
-        const copySettings = () => {
-            const copied = poolsWithDatesIn(copyFrom);
-            const newPs = { ...poolSettings, ...Object.fromEntries(copied.map(p => [p.id, copyYear(poolSettings[p.id], copyFrom, chosenYear)])) };
-            const day = (text) => parseLocalDate(text).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
-            const list = copied.map(p => { const s = yearSettings(newPs[p.id], chosenYear); return `${p.name}: ${day(s.dateWindowStart)} to ${day(s.dateWindowEnd)}`; });
-            const replaced = copied.filter(p => poolsWithDatesIn(chosenYear).includes(p)).map(p => p.name);
-            if (!confirm([`Copy each pool's dates and weekly times from ${copyFrom} to ${chosenYear}?`, list.join('\n'),
-                chosenYear + ' lessons on these dates can be booked right away.' + (replaced.length ? ` This replaces what ${chosenYear} has now for ${replaced.join(' and ')}.` : ''),
-                'Blocked days and one-day time changes are not copied. Booked lessons stay as they are.'].join('\n\n'))) return;
+        const copyWeeklyTimes = () => {
+            const copied = poolsIn(copyFrom);
+            if (!confirm([`Copy the weekly times from ${copyFrom} to ${chosenYear}?`, copied.map(p => p.name).join('\n'),
+                `This replaces the weekly times these pools have for ${chosenYear}. Dates, blocked days, and one-day time changes stay as they are, and so do booked lessons.`].join('\n\n'))) return;
+            const newPs = { ...poolSettings, ...Object.fromEntries(copied.map(p => [p.id, copyTimes(poolSettings[p.id], copyFrom, chosenYear)])) };
             setPoolSettings(newPs);
             savePoolSettings(newPs);
             setEditingWeekday(null);
@@ -395,11 +390,11 @@
                 {/* ── Copying a year ── */}
                 {yearsToCopy.length > 0 && (
                     <div className="copy-year">
-                        <label htmlFor="copy-year">Copy each pool's dates and weekly times to {chosenYear} from</label>
+                        <label htmlFor="copy-year">Copy each pool's weekly times to {chosenYear} from</label>
                         <select id="copy-year" value={copyFrom} onChange={(e) => setCopyYearChoice(Number(e.target.value))}>
                             {yearsToCopy.map(y => <option key={y} value={y}>{y}</option>)}
                         </select>
-                        <button type="button" className="btn btn-secondary btn-small" onClick={copySettings}>Copy to {chosenYear}</button>
+                        <button type="button" className="btn btn-secondary btn-small" onClick={copyWeeklyTimes}>Copy times to {chosenYear}</button>
                     </div>
                 )}
 

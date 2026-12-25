@@ -75,7 +75,7 @@ Main App component containing:
 ADMINSCHEDULINGPANEL.JS (~280 lines)
 Admin availability management:
 - Date window controls (start/end date), and weekly times, for the year chosen at the top
-- Copying each pool's dates and weekly times from one year to another
+- Copying each pool's weekly times (not dates) from one year to another
 - Calendar with clickable weekday headers and dates
 - Block/unblock individual dates and weekdays
 - Per-weekday time slot configuration

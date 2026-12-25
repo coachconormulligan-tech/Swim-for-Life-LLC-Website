@@ -215,8 +215,9 @@ textarea.form-input { display: block; resize: vertical; min-height: 5.5rem; }
 /* The tax year that the dashboard is showing */
 .tax-year { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-bottom: 1.5rem; padding: 0.75rem 1.25rem; background: white; border-radius: var(--radius-card); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); color: var(--text); font-size: 0.9rem; }
 .tax-year label { font-weight: 600; }
-.tax-year select { padding: 0.5rem 1rem; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--navy); font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; }
+.tax-year select, .copy-year select { padding: 0.5rem 1rem; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--navy); font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; }
 .tax-year .btn { margin-left: 0.35rem; }
+.copy-year { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 1.5rem; color: var(--text); font-size: 0.9rem; font-weight: 600; }
 .window-note { margin-bottom: 1rem; padding: 0.75rem 1rem; background: var(--amber-light); border: 1px solid var(--amber-line); border-radius: var(--radius); color: var(--amber); font-size: 0.875rem; line-height: 1.5; }
 /* One bar per year: what is left to earn, dashed, on top of what is earned */
 .year-bars { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: 1.5rem 2rem; }

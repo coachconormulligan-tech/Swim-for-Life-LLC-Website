@@ -15,6 +15,7 @@
         const [editPoolAddress, setEditPoolAddress] = useState('');
         const [showDeletePoolConfirm, setShowDeletePoolConfirm] = useState(false);
         const [deletingPool, setDeletingPool] = useState(null);
+        const [copyYearChoice, setCopyYearChoice] = useState(null);
         // Per-date editor state
         const [editingDate, setEditingDate] = useState(null); // { year, month, day, dateKey }
         const [dateEditTimes, setDateEditTimes] = useState([]);
@@ -82,12 +83,14 @@
             return poolSettings[selectedAdminPool][key] ?? fallback;
         };
 
-        const updatePoolSetting = (key, value) => updatePoolSettingsTogether({ [key]: value });
-        // To change several at once. Separate calls would each start from the old settings, so only the last would stick.
-        const updatePoolSettingsTogether = (changes) => {
+        const updatePoolSetting = (key, value) => changePool(pool => ({ ...pool, [key]: value }));
+        // Dates and weekly times belong to the chosen year. Change several in one call: separate
+        // calls would each start from the old settings, so only the last would stick.
+        const updateYear = (changes) => changePool(pool => withYear(pool, chosenYear, changes));
+        const changePool = (change) => {
             if (!selectedAdminPool) return;
             const current = poolSettings && poolSettings[selectedAdminPool] ? poolSettings[selectedAdminPool] : { weekdayTimeSettings: {}, dateWindowStart: '', dateWindowEnd: '', blockedDates: [], blockedWeekdays: [] };
-            const newPs = { ...(poolSettings || {}), [selectedAdminPool]: { ...current, ...changes } };
+            const newPs = { ...(poolSettings || {}), [selectedAdminPool]: change(current) };
             setPoolSettings(newPs);
             savePoolSettings(newPs);
         };
@@ -115,7 +118,7 @@
         };
 
         const handleEditClick = (dayIndex, currentTimes) => {
-            const lessonCount = countLessonsOnWeekday(dayIndex);
+            const lessonCount = countLessonsOnWeekday(dayIndex, selectedAdminPool ? chosenYear : null);
             if (lessonCount > 0) {
                 setPendingEditDay(dayIndex);
                 setLessonsOnPendingDay(lessonCount);
@@ -135,10 +138,7 @@
 
         // Weekday header is red only when that day has no time slots configured
         const isWeekdayBlocked = (dayIndex) => {
-            const source = selectedAdminPool && poolSettings && poolSettings[selectedAdminPool]
-                ? (poolSettings[selectedAdminPool].weekdayTimeSettings || {})
-                : weekdayTimeSettings;
-            const dayTimes = source[dayIndex];
+            const dayTimes = effWeekdayTimes[dayIndex];
             if (dayTimes !== undefined && dayTimes.length === 0) return true;
             if (!selectedAdminPool && blockedWeekdays && blockedWeekdays.has(dayIndex)) return true;
             return false;
@@ -146,7 +146,7 @@
 
         const handleClearWindow = () => {
             if (selectedAdminPool) {
-                updatePoolSettingsTogether({ dateWindowStart: '', dateWindowEnd: '' });
+                updateYear({ dateWindowStart: '', dateWindowEnd: '' });
             } else {
                 setDateWindowStart('');
                 setDateWindowEnd('');
@@ -156,10 +156,12 @@
 
         // Effective values — pool-specific when a pool is selected, global otherwise
         const poolData = selectedAdminPool && poolSettings && poolSettings[selectedAdminPool]
-            ? poolSettings[selectedAdminPool]
+            ? yearSettings(poolSettings[selectedAdminPool], chosenYear)
             : null;
-        const effWindowStart = poolData ? (poolData.dateWindowStart || '') : dateWindowStart;
-        const effWindowEnd = poolData ? (poolData.dateWindowEnd || '') : dateWindowEnd;
+        // Closed until it gets dates: either cleared, or using another year's
+        const needsDates = !!poolData && (poolData.dateWindowStart === NO_DATES || (!(poolSettings[selectedAdminPool].years || {})[chosenYear] && !datesReach(poolData, chosenYear)));
+        const effWindowStart = needsDates ? '' : poolData ? (poolData.dateWindowStart || '') : dateWindowStart;
+        const effWindowEnd = needsDates ? '' : poolData ? (poolData.dateWindowEnd || '') : dateWindowEnd;
         const effBlockedDatesSet = poolData ? new Set(poolData.blockedDates || []) : blockedDates;
         const effWeekdayTimes = poolData ? (poolData.weekdayTimeSettings || {}) : weekdayTimeSettings;
 
@@ -173,19 +175,37 @@
         const { year, month, firstDay, daysInMonth } = getMonthData(shownMonth);
         const monthName = shownMonth.toLocaleString('default', { month: 'long' });
         const showMonth = (date) => { setCurrentDate(date); setChosenYear(date.getFullYear()); };
-        const windowInYear = (!effWindowStart || effWindowStart.slice(0, 4) <= String(chosenYear)) && (!effWindowEnd || effWindowEnd.slice(0, 4) >= String(chosenYear));
+        const windowNote = needsDates || !datesReach({ dateWindowStart: effWindowStart, dateWindowEnd: effWindowEnd }, chosenYear) ? <><strong>No dates are open in {chosenYear}.</strong> {poolData ? 'Choose a start date, or copy another year above.' : 'There is one date window, so changing these dates replaces them.'}</>
+            : !effWindowStart && !effWindowEnd ? <strong>No dates are set, so every day in {chosenYear} is open.</strong> : null;
+
+        // Copying a year: every pool's dates and weekly times
+        const thisYear = new Date().getFullYear();
+        const poolsWithDatesIn = (year) => (pools || []).filter(p => poolSettings && poolSettings[p.id] && yearsWithDates(poolSettings[p.id]).includes(year));
+        const yearsToCopy = chosenYear < thisYear ? [] : [...new Set((pools || []).flatMap(p => poolSettings && poolSettings[p.id] ? yearsWithDates(poolSettings[p.id]) : []))].filter(y => y !== chosenYear).sort((a, b) => b - a);
+        const copyFrom = yearsToCopy.includes(copyYearChoice) ? copyYearChoice : yearsToCopy.find(y => y < chosenYear) || yearsToCopy[0];
+        const copySettings = () => {
+            const copied = poolsWithDatesIn(copyFrom);
+            const newPs = { ...poolSettings, ...Object.fromEntries(copied.map(p => [p.id, copyYear(poolSettings[p.id], copyFrom, chosenYear)])) };
+            const day = (text) => parseLocalDate(text).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+            const list = copied.map(p => { const s = yearSettings(newPs[p.id], chosenYear); return `${p.name}: ${day(s.dateWindowStart)} to ${day(s.dateWindowEnd)}`; });
+            const replaced = copied.filter(p => poolsWithDatesIn(chosenYear).includes(p)).map(p => p.name);
+            if (!confirm([`Copy each pool's dates and weekly times from ${copyFrom} to ${chosenYear}?`, list.join('\n'),
+                chosenYear + ' lessons on these dates can be booked right away.' + (replaced.length ? ` This replaces what ${chosenYear} has now for ${replaced.join(' and ')}.` : ''),
+                'Blocked days and one-day time changes are not copied. Booked lessons stay as they are.'].join('\n\n'))) return;
+            setPoolSettings(newPs);
+            savePoolSettings(newPs);
+            setEditingWeekday(null);
+        };
 
         const handleEffectiveStartDateChange = (value) => {
             if (selectedAdminPool) {
-                let newEnd = poolData?.dateWindowEnd || '';
+                let newEnd = effWindowEnd;
                 if (value) { const s = new Date(value); s.setMonth(s.getMonth() + 3); newEnd = s.toISOString().split('T')[0]; }
-                const cur = poolSettings && poolSettings[selectedAdminPool] ? poolSettings[selectedAdminPool] : {};
-                const newPs = { ...(poolSettings || {}), [selectedAdminPool]: { ...cur, dateWindowStart: value, dateWindowEnd: newEnd } };
-                setPoolSettings(newPs); savePoolSettings(newPs);
+                updateYear({ dateWindowStart: value, dateWindowEnd: newEnd });
             } else { handleStartDateChange(value); }
         };
         const handleEffectiveEndDateChange = (value) => {
-            if (selectedAdminPool) { updatePoolSetting('dateWindowEnd', value); }
+            if (selectedAdminPool) { updateYear({ dateWindowEnd: value }); }
             else { handleEndDateChange(value); }
         };
         const toggleEffectiveBlockedDate = (dateKey) => {
@@ -372,6 +392,17 @@
                     )}
                 </div>
 
+                {/* ── Copying a year ── */}
+                {yearsToCopy.length > 0 && (
+                    <div className="copy-year">
+                        <label htmlFor="copy-year">Copy each pool's dates and weekly times to {chosenYear} from</label>
+                        <select id="copy-year" value={copyFrom} onChange={(e) => setCopyYearChoice(Number(e.target.value))}>
+                            {yearsToCopy.map(y => <option key={y} value={y}>{y}</option>)}
+                        </select>
+                        <button type="button" className="btn btn-secondary btn-small" onClick={copySettings}>Copy to {chosenYear}</button>
+                    </div>
+                )}
+
                 {/* ── Pool Selector for Schedule Editing ── */}
                 {pools && pools.length > 0 && (
                     <div style={{marginBottom: '1.5rem', padding: '1rem 1.25rem', background: 'var(--blue-pale)', borderRadius: 'var(--radius)', border: '1px solid var(--blue-line)'}}>
@@ -388,13 +419,13 @@
                 {(selectedAdminPool || !pools || pools.length === 0) && (<>
 
                 <div className="date-window-controls">
-                    <h4>Available Date Window{selectedAdminPool && pools && <span style={{fontWeight: 400, color: 'var(--muted)'}}> — {pools.find(p => p.id === selectedAdminPool)?.name}</span>}</h4>
+                    <h4>Available Date Window{selectedAdminPool && ` for ${chosenYear}`}{selectedAdminPool && pools && <span style={{fontWeight: 400, color: 'var(--muted)'}}> — {pools.find(p => p.id === selectedAdminPool)?.name}</span>}</h4>
                     <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1rem'}}>Set a range of dates when you're available for lessons. Setting a start date will automatically set an end date 3 months later.</p>
-                    {!windowInYear && <p className="window-note"><strong>No dates are open in {chosenYear}.</strong> Each pool has one date window, so changing these dates to {chosenYear} replaces the ones below.</p>}
+                    {windowNote && <p className="window-note">{windowNote}</p>}
                     <div className="date-inputs">
-                        <div className="date-input-group"><label>Start Date</label><input type="date" value={effWindowStart} onChange={(e) => handleEffectiveStartDateChange(e.target.value)} /></div>
-                        <div className="date-input-group"><label>End Date</label><input type="date" value={effWindowEnd} onChange={(e) => handleEffectiveEndDateChange(e.target.value)} /></div>
-                        <button className="btn btn-secondary" onClick={handleClearWindow} style={{flex: 'none', height: 'fit-content'}}>Clear Window</button>
+                        <div className="date-input-group"><label htmlFor="window-start">Start Date</label><input id="window-start" type="date" value={effWindowStart} onChange={(e) => handleEffectiveStartDateChange(e.target.value)} /></div>
+                        <div className="date-input-group"><label htmlFor="window-end">End Date</label><input id="window-end" type="date" disabled={needsDates} value={effWindowEnd} onChange={(e) => handleEffectiveEndDateChange(e.target.value)} /></div>
+                        <button className="btn btn-secondary" onClick={handleClearWindow} disabled={needsDates} style={{flex: 'none', height: 'fit-content'}}>Clear Window</button>
                     </div>
                 </div>
 
@@ -423,7 +454,7 @@
                     <h4 style={{margin: '0 0 0.5rem 0', color: 'var(--navy)'}}>Time Slots by Day</h4>
                     <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1rem'}}>
                         Configure which time slots are available for each day of the week, and the order they're offered.
-                        The first slot listed is offered first; subsequent slots open when the previous one is booked. These apply to every year.
+                        The first slot listed is offered first; subsequent slots open when the previous one is booked. {selectedAdminPool ? `These are for ${chosenYear}. Other years keep their own.` : 'These apply to every year.'}
                     </p>
 
                     <div style={{display: 'grid', gap: '0.75rem'}}>
@@ -466,10 +497,7 @@
                                                 <button className="btn btn-primary btn-small"
                                                     onClick={() => {
                                                         if (selectedAdminPool) {
-                                                            const newWts = { ...effWeekdayTimes, [dayIndex]: tempTimes };
-                                                            const cur = poolSettings && poolSettings[selectedAdminPool] ? poolSettings[selectedAdminPool] : {};
-                                                            const newPs = { ...(poolSettings || {}), [selectedAdminPool]: { ...cur, weekdayTimeSettings: newWts } };
-                                                            setPoolSettings(newPs); savePoolSettings(newPs);
+                                                            updateYear({ weekdayTimeSettings: { ...effWeekdayTimes, [dayIndex]: tempTimes } });
                                                         } else {
                                                             const newSettings = { ...weekdayTimeSettings, [dayIndex]: tempTimes };
                                                             setWeekdayTimeSettings(newSettings);
@@ -543,7 +571,7 @@
                     <div className="modal-overlay">
                         <div className="modal">
                             <h4 className="warning">⚠️ Existing Lessons Found</h4>
-                            <p>There {lessonsOnPendingDay === 1 ? 'is' : 'are'} <strong>{lessonsOnPendingDay} lesson{lessonsOnPendingDay !== 1 ? 's' : ''}</strong> already scheduled on {DAYS[pendingEditDay]}s{selectedAdminPool && pools && ` at ${pools.find(p => p.id === selectedAdminPool)?.name}`}.</p>
+                            <p>There {lessonsOnPendingDay === 1 ? 'is' : 'are'} <strong>{lessonsOnPendingDay} lesson{lessonsOnPendingDay !== 1 ? 's' : ''}</strong> already scheduled on {DAYS[pendingEditDay]}s{selectedAdminPool && pools && ` in ${chosenYear} at ${pools.find(p => p.id === selectedAdminPool)?.name}`}.</p>
                             <p style={{fontSize: '0.875rem', color: 'var(--muted)', marginTop: '0.75rem'}}>
                                 Changing the time slots may cause conflicts with existing bookings. If you remove a time slot that has an active lesson, customers may not see their booking correctly.
                             </p>
@@ -647,7 +675,7 @@
                     <div className="modal-overlay">
                         <div className="modal">
                             <h4 className="danger">Delete Pool</h4>
-                            <p>Are you sure you want to delete <strong>{deletingPool.name}</strong>?</p>
+                            <p>Are you sure you want to delete <strong>{deletingPool.name}</strong>? This removes it from every year, and its past lessons will no longer show a pool name. To stop lessons there in one year only, clear that year's dates instead.</p>
                             {getPoolLessonCount(deletingPool.id) > 0 && (
                                 <p style={{color: 'var(--red)', fontWeight: 500, marginTop: '0.5rem'}}>
                                     Warning: This pool has {getPoolLessonCount(deletingPool.id)} upcoming lesson(s). Those lessons will remain in the system but will no longer be associated with a pool.

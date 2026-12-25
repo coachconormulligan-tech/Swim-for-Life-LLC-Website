@@ -204,7 +204,7 @@ def _():
 
 @test('The rules offer exactly the times that the calendar does')
 def _():
-    table = json.loads((TESTS / 'offered.json').read_text('utf-8').replace('2027-', f'{YEAR}-'))
+    table = json.loads((TESTS / 'offered.json').read_text('utf-8').replace('2027', str(YEAR)))
     settings({POOL: table['pool']}, table['site'])
     every_time = sorted({t for times in table['offered'].values() for t in times} | {'8:00 AM'})
     day = date(YEAR, 6, 1)
@@ -215,11 +215,27 @@ def _():
         day += timedelta(1)
 
 
+@test('Each year has its own dates and weekly times, and a year without any uses the general ones')
+def _():
+    next_monday = date(YEAR + 1, 6, 5)
+    year = lambda y, *times: {'dateWindowStart': f'{y}-06-01', 'dateWindowEnd': f'{y}-08-28', 'weekdayTimeSettings': {'1': list(times)}}
+    settings({POOL: {**OPEN, **year(YEAR + 1, '9:00 AM'), 'years': {str(YEAR): year(YEAR, '10:00 AM'), str(YEAR + 1): year(YEAR + 1, '9:00 AM')}}})
+    allowed(save(VISITOR, *booking(MONDAY, '10:00 AM')), "this year's time")
+    refused(save(VISITOR, *booking(MONDAY, '9:00 AM')), "next year's time, this year")
+    allowed(save(VISITOR, *booking(next_monday, '9:00 AM')), "next year's time")
+    refused(save(VISITOR, *booking(next_monday, '10:00 AM')), "this year's time, next year")
+    refused(save(VISITOR, *booking(date(YEAR + 2, 6, 11), '9:00 AM')), 'a year with no dates yet')
+    settings({POOL: {**OPEN, 'years': {str(YEAR + 1): {'dateWindowStart': '1900-01-01', 'dateWindowEnd': '1900-01-01', 'weekdayTimeSettings': {}}}}})
+    allowed(save(VISITOR, *booking(MONDAY + timedelta(7))), 'a year that uses the general dates')
+    refused(save(VISITOR, *booking(next_monday)), 'a year that was closed')
+
+
 @test('Twelve weekly lessons with everything filled in can be booked at once, all or nothing')
 def _():
     # As much as a booking can hold, with a full summer of settings to check it against
     pool = {**OPEN, 'weekdayTimeSettings': {str(i): ['9:00 AM', '9:30 AM', '10:00 AM', '10:30 AM', '11:00 AM', '4:00 PM'] for i in range(7)},
             'dateTimeSettings': {f'{YEAR}-4-{d}': ['4:00 PM'] for d in range(1, 31)}, 'blockedDates': [f'{YEAR}-3-{d}' for d in range(1, 31)]}
+    pool['years'] = {str(YEAR): {k: pool[k] for k in ('weekdayTimeSettings', 'dateWindowStart', 'dateWindowEnd')}}
     settings({POOL: pool})
     full = {'lessonType': 'group', 'price': 70, 'swimmer2Name': 'Ben Smith', 'swimmer2Birthday': '2020-01-02', 'parent2Name': 'Sam Smith',
             'parent2Email': 'sam@example.com', 'parent2Phone': '(919) 555-0124', 'familyNotes': 'x' * 500}

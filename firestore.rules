@@ -53,16 +53,18 @@ service cloud.firestore {
       let s = poolId in pools ? pools[poolId] : site;
       let special = s.get('dateTimeSettings', {});
       let ymd = day.split('-');
+      // The dates and weekly times of that year, if it has its own: yearSettings in constants.js.
+      let y = s.get('years', {}).get(ymd[0], s);
       // Counted from Sunday = 0, as the site does; the rules count from Monday = 1.
       let weekday = timestamp.date(int(ymd[0]), int(ymd[1]), int(ymd[2])).dayOfWeek() % 7;
       let times = dateKey in special ? special[dateKey]
-        : s.get('weekdayTimeSettings', {}).get(string(weekday), ['4:00 PM', '3:30 PM', '3:00 PM', '2:30 PM']);
+        : y.get('weekdayTimeSettings', {}).get(string(weekday), ['4:00 PM', '3:30 PM', '3:00 PM', '2:30 PM']);
       // The site only uses its general settings when there are no pools at all.
       return (poolId in pools || pools.size() == 0)
         && time in times
         && !(dateKey in s.get('blockedDates', [])) && !(dateKey in site.get('blockedDates', []))
-        && (s.get('dateWindowStart', '') == '' || day >= s.dateWindowStart)
-        && (s.get('dateWindowEnd', '') == '' || day <= s.dateWindowEnd)
+        && (y.get('dateWindowStart', '') == '' || day >= y.dateWindowStart)
+        && (y.get('dateWindowEnd', '') == '' || day <= y.dateWindowEnd)
         && lessonStart(dateKey, time) > request.time;
     }
 

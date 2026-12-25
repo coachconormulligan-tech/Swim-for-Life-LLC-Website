@@ -643,6 +643,101 @@ test('Availability shows the chosen year, starting with this one', async () => {
     same(world.database.saves.length, 0, 'Looking at another year should not save anything.');
 });
 
+// ---- Each year's dates and times ---------------------------------------------------------------
+const poolSaved = (id = POOL) => world.database.find('swimLessons/poolSettings')[0].data[id];
+const openAvailability = async (year) => {
+    world.admin = true;
+    const page = await Page.open('?admin');
+    await page.click('Availability');
+    await page.fill('.admin-scheduling .form-select', POOL);
+    if (year) await page.fill('#tax-year', year);
+    return page;
+};
+const windowShown = (page) => ['#window-start', '#window-end'].map(id => page.doc.querySelector(id).value);
+
+test('Setting next year\'s dates and times leaves this year\'s alone, and families can book both', async () => {
+    const page = await openAvailability('2028');
+    same(windowShown(page), ['', ''], 'Next year should start without dates.');
+    check(page.text.includes('No dates are open in 2028.') && page.doc.querySelector('#window-end').disabled, 'It should say that next year needs dates.');
+    // Mondays at 9:00 only, before there are any dates
+    const monday = [...page.doc.querySelectorAll('.admin-scheduling div')].filter(d => d.innerText.startsWith('Mon') && d.innerText.includes('Edit')).pop();
+    monday.querySelector('button').click();
+    await page.click('Clear All');
+    await page.click('9:00 AM');
+    await page.click('Save');
+    await settle();
+    same(windowShown(page), ['', ''], 'Changing times should not open any dates.');
+    await page.fill('#window-start', '2028-06-05');
+    await settle();
+    same(windowShown(page), ['2028-06-05', '2028-09-05'], 'Next year\'s dates are wrong.');
+    await page.fill('#tax-year', '2027');
+    same(windowShown(page), [FIRST_DAY, LAST_DAY], 'This year\'s dates should not change.');
+    const { years } = poolSaved();
+    same([years[2027].weekdayTimeSettings, years[2028].weekdayTimeSettings], [{}, { 1: ['9:00 AM'] }], 'The weekly times are wrong.');
+    await page.fill('#window-end', '2027-07-10');
+    await settle();
+    same([poolSaved().years[2027].dateWindowEnd, poolSaved().years[2028].dateWindowEnd], ['2027-07-10', '2028-09-05'], 'Only this year\'s last day should change.');
+    page.close();
+
+    world.admin = false;
+    const visit = await Page.open();
+    const times = () => [...visit.doc.querySelectorAll('.time-btn')].map(b => b.innerText);
+    await visit.openCalendar('June');
+    await visit.pickDay('June', 7);
+    same(times(), ['4:00 PM', '3:30 PM'], 'The times this year are wrong.');
+    await visit.click('Next month');
+    check(visit.day('July', 12).disabled, 'A day after this year\'s last one can be picked.');
+    for (let i = 0; i < 11; i++) await visit.click('Next month');
+    check(visit.text.includes('June 2028'), 'The calendar is not at June 2028.');
+    await visit.pickDay('June', 12);
+    same(times(), ['9:00 AM'], 'The times next year are wrong.');
+});
+
+test('Copying a year brings every pool\'s dates and weekly times, and changes nothing else', async () => {
+    twoPools({ weekdayTimeSettings: { 1: ['10:00 AM'] }, blockedDates: ['2027-5-21'], dateTimeSettings: { '2027-5-22': ['9:00 AM'] } });
+    const page = await openAvailability('2028');
+    let asked = '';
+    page.window.confirm = (text) => { asked = text; return false; };
+    await page.click('Copy to 2028');
+    await settle();
+    check(asked.includes('Test Pool: June 7 to July 17') && asked.includes('Second Pool: June 7 to July 17') && !asked.includes('replaces'), `The question is wrong: ${asked}`);
+    check(!poolSaved().years, 'Nothing should change if Coach Conor says no.');
+    page.window.confirm = (text) => { asked = text; return true; };
+    await page.click('Copy to 2028');
+    await settle();
+    same(windowShown(page), ['2028-06-07', '2028-07-17'], 'The copied dates are wrong.');
+    [POOL, 'pool-b'].forEach(id => same([poolSaved(id).years[2027].dateWindowStart, poolSaved(id).years[2028].dateWindowStart], [FIRST_DAY, '2028-06-07'], `The years saved for ${id} are wrong.`));
+    same(poolSaved().years[2028].weekdayTimeSettings, { 1: ['10:00 AM'] }, 'The weekly times were not copied.');
+    same([poolSaved().blockedDates, poolSaved().dateTimeSettings], [['2027-5-21'], { '2027-5-22': ['9:00 AM'] }], 'Single days should not change.');
+    // Once a year has its own, copying says that it replaces them
+    page.window.confirm = (text) => { asked = text; return false; };
+    await page.click('Copy to 2028');
+    check(asked.includes('replaces what 2028 has now for Test Pool and Second Pool'), 'It should say what is replaced.');
+    // Clearing a year closes it, and only it
+    await page.click('Clear Window');
+    await settle();
+    same(windowShown(page), ['', ''], 'The cleared dates are still showing.');
+    check(page.text.includes('No dates are open in 2028.'), 'A cleared year should be closed.');
+    await page.fill('#tax-year', '2027');
+    same(windowShown(page), [FIRST_DAY, LAST_DAY], 'Clearing next year should not change this one.');
+});
+
+test('Settings saved before years were kept apart stay in force', async () => {
+    const page = await Page.open();
+    const run = (code) => page.window.eval(code);
+    const old = (start, end) => `({ dateWindowStart: '${start}', dateWindowEnd: '${end}', weekdayTimeSettings: { 1: ['9:00 AM'] } })`;
+    const reach = (settings) => run(`[2026, 2027, 2028, 2029].filter(y => datesReach(yearSettings(${settings}, y), y))`);
+    const changed = (settings, year, changes) => `withYear(${settings}, ${year}, ${JSON.stringify(changes)})`;
+    const times = { weekdayTimeSettings: {} }, dates = { dateWindowStart: '2028-06-01', dateWindowEnd: '2028-08-01' };
+    same(reach(changed(old('2027-11-01', '2028-02-01'), 2027, times)), [2027, 2028], 'Dates that cross New Year');
+    same(reach(changed(old('2027-06-01', ''), 2027, times)), [2027, 2028], 'Dates with no last day');
+    same(reach(changed(old('', ''), 2027, times)), [2027, 2028], 'No dates, when only times change');
+    same(reach(changed(old('', ''), 2028, dates)), [2028], 'No dates, when some are set');
+    same(reach(changed(old('2027-06-01', '2027-08-01'), 2028, dates)), [2027, 2028], 'One year\'s dates, when the next is set');
+    same(run(`yearSettings(${changed(old('2027-06-01', '2027-08-01'), 2028, dates)}, 2029).weekdayTimeSettings`), { 1: ['9:00 AM'] }, 'A new year should start with the last one\'s times.');
+    same(run(`copyYear(${old('2028-02-29', '2028-08-01')}, 2028, 2029).years[2029].dateWindowStart`), '2029-02-28', 'February 29');
+});
+
 // ---- Printing ------------------------------------------------------------------------------
 test('Whatever a family types is printed as text, never run as code', async () => {
     const code = (n) => `<img src="x" onerror="alert(${n})">`;

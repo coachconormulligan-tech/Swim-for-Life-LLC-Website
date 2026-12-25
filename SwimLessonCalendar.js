@@ -68,9 +68,9 @@
         }, [slides]);
 
         // Helper to get lesson times for a specific weekday (uses selected pool if set)
-        const getLessonTimesForDay = (dayIndex) => {
+        const getLessonTimesForDay = (dayIndex, year) => {
             const settings = selectedPool && poolSettings && poolSettings[selectedPool]
-                ? poolSettings[selectedPool].weekdayTimeSettings
+                ? yearSettings(poolSettings[selectedPool], year).weekdayTimeSettings
                 : weekdayTimeSettings;
             if (settings && settings[dayIndex] && settings[dayIndex].length > 0) {
                 return settings[dayIndex];
@@ -85,13 +85,17 @@
                 ? (poolSettings[selectedPool].dateTimeSettings || {})
                 : (dateTimeSettings || {});
             if (Object.prototype.hasOwnProperty.call(overrides, dateKey)) return overrides[dateKey];
-            return getLessonTimesForDay(new Date(year, month, day).getDay());
+            return getLessonTimesForDay(new Date(year, month, day).getDay(), year);
         };
 
-        // Effective date window end: use pool-specific if available, else global
-        const effectiveDateWindowEnd = (selectedPool && poolSettings && poolSettings[selectedPool] && poolSettings[selectedPool].dateWindowEnd)
-            ? poolSettings[selectedPool].dateWindowEnd
-            : dateWindowEnd;
+        // The last day of a year's lessons at this pool, or of the general settings if it has none
+        const windowEndOf = (year) => (selectedPool && poolSettings && poolSettings[selectedPool] && yearSettings(poolSettings[selectedPool], year).dateWindowEnd) || dateWindowEnd;
+        // Weekly lessons that start in a year stop here. A pool with no last day stops with the
+        // year, as the next one has its own dates.
+        const weeklyEndOf = (year) => {
+            const end = windowEndOf(year) || (selectedPool && poolSettings && poolSettings[selectedPool] && poolSettings[selectedPool].years ? `${year}-12-31` : '');
+            return end ? parseLocalDate(end) : null;
+        };
 
         // The first day with a free time at this pool, or null when there isn't one.
         // (getFirstAvailableDate falls back to today, which can never be booked.)
@@ -342,7 +346,7 @@
 
         const countWeeklyLessons = (startDate, time) => {
             let count = 0;
-            const endDate = effectiveDateWindowEnd ? parseLocalDate(effectiveDateWindowEnd) : null;
+            const endDate = weeklyEndOf(startDate.year);
             for (let i = 0; i < 12; i++) {
                 const lessonDate = new Date(startDate.year, startDate.month, startDate.day);
                 lessonDate.setDate(lessonDate.getDate() + i * 7);
@@ -355,7 +359,7 @@
 
         const getLastLessonDate = (startDate, time) => {
             let lastDate = new Date(startDate.year, startDate.month, startDate.day);
-            const endDate = effectiveDateWindowEnd ? parseLocalDate(effectiveDateWindowEnd) : null;
+            const endDate = weeklyEndOf(startDate.year);
             for (let i = 0; i < 12; i++) {
                 const lessonDate = new Date(startDate.year, startDate.month, startDate.day);
                 lessonDate.setDate(lessonDate.getDate() + i * 7);
@@ -451,7 +455,7 @@
 
         const checkWeeklyConflicts = (year, month, day, time) => {
             const conflicts = [], startDate = new Date(year, month, day);
-            const endDate = effectiveDateWindowEnd ? parseLocalDate(effectiveDateWindowEnd) : null;
+            const endDate = weeklyEndOf(year);
             for (let i = 0; i < 12; i++) {
                 const lessonDate = new Date(startDate); lessonDate.setDate(lessonDate.getDate() + i * 7);
                 if (endDate && lessonDate > endDate) break;
@@ -602,7 +606,7 @@
                 const bookedDates = [];
                 const conflicts = checkWeeklyConflicts(selectedDate.year, selectedDate.month, selectedDate.day, selectedTime);
                 const conflictKeys = new Set(conflicts.map(c => c.dateKey));
-                const endDate = effectiveDateWindowEnd ? parseLocalDate(effectiveDateWindowEnd) : null;
+                const endDate = weeklyEndOf(selectedDate.year);
                 
                 for (let i = 0; i < 12; i++) {
                     const lessonDate = new Date(selectedDate.year, selectedDate.month, selectedDate.day);
@@ -695,8 +699,8 @@
 
         // Find the last available (non-blocked) date within the booking window for the selected pool
         const lastAvailableDateKey = (() => {
-            if (!effectiveDateWindowEnd) return null;
-            const end = parseLocalDate(effectiveDateWindowEnd);
+            if (!windowEndOf(year)) return null;
+            const end = parseLocalDate(windowEndOf(year));
             const d = new Date(end.getFullYear(), end.getMonth(), end.getDate());
             for (let i = 0; i < 400; i++) {
                 if (!isDateBlocked(d.getFullYear(), d.getMonth(), d.getDate(), selectedPool)) {
@@ -761,7 +765,7 @@
                 {(selectedPool || !pools || pools.length === 0) && <>
                 {noOpenings ? noOpeningsNotice() : <>
                 <div className="calendar-header" ref={calendarRef}><button onClick={() => setCurrentDate(new Date(year, month - 1, 1))} className="nav-btn" aria-label="Previous month"><ChevronLeft /></button><h3 aria-live="polite">{monthName} {year}</h3><button onClick={() => setCurrentDate(new Date(year, month + 1, 1))} className="nav-btn" aria-label="Next month"><ChevronRight /></button></div>
-                <div className="weekdays">{DAYS.map((d, i) => <div key={d} className={`weekday${getLessonTimesForDay(i).length === 0 ? ' blocked' : ''}`}>{d}</div>)}</div>
+                <div className="weekdays">{DAYS.map((d, i) => <div key={d} className={`weekday${getLessonTimesForDay(i, year).length === 0 ? ' blocked' : ''}`}>{d}</div>)}</div>
                 <div className="days-grid">
                     {[...Array(firstDay)].map((_, i) => <div key={`e-${i}`} className="day-cell empty" />)}
                     {[...Array(daysInMonth)].map((_, i) => {

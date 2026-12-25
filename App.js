@@ -81,8 +81,8 @@
         const [selectedRevenueYear, setSelectedRevenueYear] = useState(new Date().getFullYear());
 
         // Helper to get lesson times for a specific weekday (optionally pool-specific)
-        const getLessonTimesForDay = (dayIndex, poolId = null) => {
-            const settings = poolId && poolSettings[poolId] ? poolSettings[poolId].weekdayTimeSettings : weekdayTimeSettings;
+        const getLessonTimesForDay = (dayIndex, year, poolId = null) => {
+            const settings = poolId && poolSettings[poolId] ? yearSettings(poolSettings[poolId], year).weekdayTimeSettings : weekdayTimeSettings;
             if (settings && settings[dayIndex] && settings[dayIndex].length > 0) {
                 return settings[dayIndex];
             }
@@ -96,7 +96,7 @@
             if (overrides && Object.prototype.hasOwnProperty.call(overrides, dateKey)) {
                 return overrides[dateKey];
             }
-            return getLessonTimesForDay(new Date(year, month, day).getDay(), poolId);
+            return getLessonTimesForDay(new Date(year, month, day).getDay(), year, poolId);
         };
 
         // Pool lookup helpers
@@ -650,7 +650,7 @@
             if (isToday(year, month, day)) return true;
 
             if (poolId && poolSettings[poolId]) {
-                const ps = poolSettings[poolId];
+                const ps = yearSettings(poolSettings[poolId], year);
                 if ((ps.blockedDates || []).includes(dateKey)) return true;
                 // Per-date override wins if present. Empty array = blocked, non-empty = available even if weekday has none.
                 const dateOverrides = ps.dateTimeSettings || {};

@@ -74,7 +74,8 @@ Main App component containing:
 
 ADMINSCHEDULINGPANEL.JS (~280 lines)
 Admin availability management:
-- Date window controls (start/end date)
+- Date window controls (start/end date), and weekly times, for the year chosen at the top
+- Copying each pool's dates and weekly times from one year to another
 - Calendar with clickable weekday headers and dates
 - Block/unblock individual dates and weekdays
 - Per-weekday time slot configuration
@@ -209,7 +210,8 @@ backup still works, since it does not use App Check, and give the local preview 
 WHICH TIMES CAN BE BOOKED is decided in two places that must agree: isDateBlocked and
 getLessonTimesForDate in the site, and isOffered in firestore.rules. If they differ, families are
 offered times that then fail to save. tests/offered.json lists what both should say. The rules
-don't limit Coach Conor.
+don't limit Coach Conor. A pool's dates and weekly times are kept for each year: see yearSettings
+in constants.js.
 
 The rules can't check that a taken time has a lesson, so someone could still hold offered times
 with no lesson. The dashboard lists those at the top, with a button to open them up again.

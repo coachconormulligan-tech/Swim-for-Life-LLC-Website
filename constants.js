@@ -57,6 +57,53 @@ const parseLocalDate = (str) => {
     return new Date(y, m - 1, d);
 };
 
+// ---- A pool's settings for each year ----
+// A pool's dates and weekly times are kept by year, as years: { 2027: { dateWindowStart,
+// dateWindowEnd, weekdayTimeSettings } }. A year without its own uses the ones outside `years`:
+// the only ones there were before December 2026, and since then a copy of the latest year's. So a
+// new year starts with the last one's weekly times, and is closed until it gets dates.
+// isOffered in firestore.rules reads them the same way. Blocked dates and one-day times aren't
+// in here, as each is already for a single date.
+const NO_DATES = '1900-01-01'; // saved as a year's first and last day to keep it closed; blank would mean always open
+const yearSettings = (settings, year) => ({ ...settings, ...((settings.years || {})[year] || {}) });
+const datesReach = ({ dateWindowStart: start, dateWindowEnd: end }, year) => (!start || start.slice(0, 4) <= String(year)) && (!end || end.slice(0, 4) >= String(year));
+// The years a pool has been given dates for
+const yearsWithDates = (settings) => {
+    const thisYear = new Date().getFullYear();
+    if (settings.years) return Object.keys(settings.years).map(Number).filter(y => datesReach(settings.years[y], y));
+    if (!settings.dateWindowStart && !settings.dateWindowEnd) return [];
+    return [...Array(8)].map((_, i) => thisYear - 5 + i).filter(y => datesReach(settings, y) && (settings.dateWindowEnd || y <= thisYear + 1)); // bookings reach one year ahead
+};
+// The pool's settings with changes to one year. Every other year stays as it was.
+const withYear = (settings, year, changes) => {
+    const thisYear = new Date().getFullYear(), years = { ...settings.years };
+    const changesDates = 'dateWindowStart' in changes || 'dateWindowEnd' in changes;
+    const own = ({ dateWindowStart, dateWindowEnd, weekdayTimeSettings }) => ({ dateWindowStart: dateWindowStart || '', dateWindowEnd: dateWindowEnd || '', weekdayTimeSettings: weekdayTimeSettings || {} });
+    if (!settings.years) {
+        // The first change: the years open until now get their own copy. A pool that never had
+        // dates is open every day, until it is first given some.
+        const open = settings.dateWindowStart || settings.dateWindowEnd ? yearsWithDates(settings) : changesDates ? [] : [thisYear, thisYear + 1];
+        open.forEach(y => { years[y] = own(settings); });
+    }
+    const before = own(yearSettings({ ...settings, years }, year));
+    const closed = { dateWindowStart: NO_DATES, dateWindowEnd: NO_DATES };
+    const now = { ...before, ...(datesReach(before, year) || years[year] ? {} : closed), ...changes };
+    years[year] = changesDates && !now.dateWindowStart && !now.dateWindowEnd ? { ...now, ...closed } : now;
+    const latest = Math.max(...Object.keys(years).map(Number)), last = years[latest];
+    return { ...settings, years, weekdayTimeSettings: last.weekdayTimeSettings, dateWindowStart: last.dateWindowStart || `${latest}-01-01`, dateWindowEnd: last.dateWindowEnd || `${latest}-12-31` };
+};
+// The pool's settings with one year's dates and weekly times copied to another year
+const copyYear = (settings, from, to) => {
+    const { dateWindowStart, dateWindowEnd, weekdayTimeSettings } = yearSettings(settings, from);
+    const move = (day) => {
+        if (!day) return '';
+        const [y, m, d] = day.split('-').map(Number), year = y + to - from;
+        const last = new Date(year, m, 0).getDate(); // February 29 becomes the 28th
+        return `${year}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
+    };
+    return withYear(settings, to, { dateWindowStart: move(dateWindowStart) || `${to}-01-01`, dateWindowEnd: move(dateWindowEnd) || `${to}-12-31`, weekdayTimeSettings: weekdayTimeSettings || {} });
+};
+
 // Birthdays come from date fields as 'YYYY-MM-DD', which has to be read as a local date (see
 // parseLocalDate). Any older birthday saved another way is read as it always was.
 const parseBirthday = (birthday) => /^\d{4}-\d{2}-\d{2}$/.test(birthday) ? parseLocalDate(birthday) : new Date(birthday);
